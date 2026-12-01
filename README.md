@@ -2,8 +2,8 @@
 
 A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
 
-**Status:** milestone 4 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 games
-boot and play with graphics and sound. SuperGrafx games show only their first video layer.
+**Status:** milestone 5 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 and
+all SuperGrafx games boot and play with graphics and sound.
 
 ## No game data included
 
@@ -49,7 +49,7 @@ cargo run -p sgx-tools -- info game.pce        # what the loader sees
 cargo run -p sgx-tools -- scan roms/           # load every image in a folder
 cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
 cargo run -p sgx-tools -- trace game.pce 200 600 300:run   # 200 instructions from frame 600
-cargo run -p sgx-tools -- vdc game.pce 600     # VDC registers after 600 frames
+cargo run -p sgx-tools -- vdc game.pce 600     # VDC (and SuperGrafx VPC) registers
 cargo run -p sgx-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
 cargo run -p sgx-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
 cargo run -p sgx-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games

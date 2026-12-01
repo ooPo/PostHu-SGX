@@ -678,7 +678,8 @@ impl Cpu {
                     0x13 => 2,
                     _ => 3,
                 };
-                self.write_physical(bus, super::IO_PAGE | reg, value);
+                self.video_wait(super::IO_PAGE);
+                bus.write_vdc_direct(reg, value);
             }
             0x54 => self.high_speed = false,
             0xD4 => self.high_speed = true,

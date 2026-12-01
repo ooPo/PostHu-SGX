@@ -30,8 +30,9 @@
 4. **Audio** ✅ PSG (6 wavetable channels, DDA, noise, LFO, stereo
    volume), box-filtered to 48 kHz; SDL3 playback paces emulation.
    `sgxtool wav` records audio with level statistics.
-5. **SuperGrafx.** Second VDC, HuC6202 VPC priority/windows, 32 KiB RAM.
-   Targets: the 7 retail SuperGrafx titles.
+5. **SuperGrafx** ✅ Second VDC, HuC6202 VPC priority modes and windows,
+   ST0/1/2 routing, 32 KiB RAM. All 7 retail titles reach gameplay with both
+   layers; homebrew demos run.
 6. **Compatibility sweep.** `sgxtool` boots every image for N frames, flags
    crashes and hangs, writes a report to `reports/` (git-ignored).
 7. **Polish.** Save states, battery RAM, scaling/filters, config, debugger

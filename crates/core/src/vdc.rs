@@ -102,6 +102,32 @@ pub struct Vdc {
 
     // Scratch buffers for one line.
     sprite_line: Vec<SpritePixel>,
+    bg_line: Vec<u16>,
+    layer_line: Vec<Layers>,
+}
+
+/// One pixel of a VDC's output, with its layers kept apart.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Layers {
+    /// Background palette index (0-255), 0 if transparent.
+    pub bg: u16,
+    /// Sprite palette index (256-511), 0 if no sprite.
+    pub sprite: u16,
+    /// The sprite is drawn in front of the background (SPBG set).
+    pub sprite_in_front: bool,
+}
+
+impl Layers {
+    /// The palette index shown when this VDC is alone: a sprite in front,
+    /// or over transparent background; else the background; else the
+    /// backdrop (entry 0).
+    pub fn resolve(&self) -> u16 {
+        if self.sprite != 0 && (self.sprite_in_front || self.bg == 0) {
+            self.sprite
+        } else {
+            self.bg
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -138,6 +164,8 @@ impl Vdc {
             in_display: false,
             first_display_line: false,
             sprite_line: Vec::new(),
+            bg_line: Vec::new(),
+            layer_line: Vec::new(),
         }
     }
 
@@ -352,30 +380,46 @@ impl Vdc {
 
     // --- rendering --------------------------------------------------------------
 
-    /// Draws the current line as palette indices, `display_width()` pixels.
-    pub fn render_line(&mut self, out: &mut Vec<u16>) {
+    /// Draws the current line's background and sprite layers separately,
+    /// `display_width()` pixels. The SuperGrafx priority mixer needs them
+    /// apart; [`Vdc::render_line`] combines them for a single VDC.
+    pub fn render_layers(&mut self, out: &mut Vec<Layers>) {
         let width = self.display_width();
         out.clear();
-        out.resize(width, 0);
+        out.resize(width, Layers::default());
 
         if self.regs[CR] & CR_BACKGROUND != 0 {
-            self.render_background(out);
+            let mut bg_line = self.bg_line_scratch(width);
+            self.render_background(&mut bg_line);
+            self.bg_line = bg_line;
+            for (px, &bg) in out.iter_mut().zip(&self.bg_line) {
+                // Colour 0 of every background palette is transparent.
+                px.bg = if bg & 0x0F == 0 { 0 } else { bg };
+            }
         }
         if self.regs[CR] & CR_SPRITES != 0 {
             self.render_sprites(width);
             for (px, sp) in out.iter_mut().zip(&self.sprite_line) {
-                let bg_transparent = *px & 0x0F == 0;
-                if sp.index != 0 && (sp.in_front || bg_transparent) {
-                    *px = sp.index;
-                }
+                px.sprite = sp.index;
+                px.sprite_in_front = sp.in_front;
             }
         }
-        // Background colour 0 of every palette shows the backdrop, entry 0.
-        for px in out.iter_mut() {
-            if *px & 0x0F == 0 && *px < 0x100 {
-                *px = 0;
-            }
-        }
+    }
+
+    /// Draws the current line as palette indices, `display_width()` pixels.
+    pub fn render_line(&mut self, out: &mut Vec<u16>) {
+        let mut layers = std::mem::take(&mut self.layer_line);
+        self.render_layers(&mut layers);
+        out.clear();
+        out.extend(layers.iter().map(Layers::resolve));
+        self.layer_line = layers;
+    }
+
+    fn bg_line_scratch(&mut self, width: usize) -> Vec<u16> {
+        let mut line = std::mem::take(&mut self.bg_line);
+        line.clear();
+        line.resize(width, 0);
+        line
     }
 
     fn render_background(&self, out: &mut [u16]) {

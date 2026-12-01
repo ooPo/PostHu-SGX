@@ -34,7 +34,6 @@ a difference.
 | Sprite limit | 16 cells (16 px each) per line; later sprites dropped | Real hardware also has per-line fetch timing limits. |
 | CG mode (MWR bit 7), sprite 2-bpp modes | Ignored | Rarely used. |
 | Region | `(USA)`/`(U)` in the file name selects TurboGrafx-16; else Japan | US cards lock out on a Japanese console. A CLI override is still to come. |
-| SuperGrafx | Only VDC1 is mapped | VDC2 and the VPC are milestone 5. |
 
 ### Settled by game behaviour
 
@@ -43,6 +42,17 @@ a difference.
 | The background row counter advances when each line's display starts, so a BYR write before that point (e.g. in a raster handler during horizontal blank) shows as row BYR + 1 on that line | R-Type's status-bar split draws a stray HUD line otherwise. Power League II's perspective field changes with it; not yet compared to hardware. |
 | Status flags are only set when their interrupt is enabled | Son Son II's vblank handler tests RR first with raster interrupts off; a stale RR sends it down the wrong path and the game never starts. |
 | SATB DMA completion is a separate, later interrupt from vblank | Kore ga Pro Yakyuu '90 waits for a DS-only interrupt; when DS arrived with VD it never left its first state. |
+
+## SuperGrafx (VPC)
+
+| Area | Current choice | Doubt |
+|---|---|---|
+| Region registers | $08: bits 0-3 inside both windows, 4-7 window 2 only; $09: bits 0-3 window 1 only, 4-7 outside both | Consistent with the games: Ghouls 'n Ghosts covers the screen with window 2 and shows both VDCs in "window 2 only". |
+| Priority modes | 0: V1 sprites, V1 BG, V2 sprites, V2 BG; 1: V1 sprites, V2 sprites, V1 BG, V2 BG; 2: V1 BG, V2 sprites, V2 BG, V1 sprites | Modes 0 and 1 are used by the commercial games (1941, Aldynes, Darius Plus and Ghouls 'n Ghosts use mode 1); mode 2 is unverified. Sprites marked behind their own background stay behind it in every mode. |
+| Windows | Both start at the left edge; a pixel is inside when x + 64 < width | The 64 offset is from documentation; no game seen yet uses a partial window. |
+| Line width | VDC1's display width; VDC2's output is cut or padded to match | The two VDCs are normally programmed identically. |
+| Power-on VPC | Both VDCs shown, mode 0, no windows | Undefined on hardware; all games set it. |
+| $0E (ST target) | Reads back its value | Flappy Bird SGX saves and restores it in its interrupt handler. |
 
 ## Audio (PSG): approximations
 

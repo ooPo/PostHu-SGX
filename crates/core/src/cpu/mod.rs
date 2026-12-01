@@ -27,6 +27,13 @@ pub trait Bus {
     fn write(&mut self, addr: u32, value: u8);
     /// External interrupt request lines: [`IRQ2`] (CD-ROM / expansion) and [`IRQ1`] (VDC).
     fn irq_lines(&mut self) -> u8;
+
+    /// A write by ST0/ST1/ST2 to VDC port `port` (0, 2 or 3). These always
+    /// reach a VDC whatever the MPRs say; on a SuperGrafx the VPC chooses
+    /// which one. By default this is an ordinary write to the I/O page.
+    fn write_vdc_direct(&mut self, port: u8, value: u8) {
+        self.write(IO_PAGE | u32::from(port), value);
+    }
 }
 
 /// Interrupt sources, as bits of the controller's request/disable registers.

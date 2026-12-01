@@ -13,7 +13,7 @@
 //!   sgxtool vdc <file> <frames>    dump VDC registers after some frames
 //!   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]
 //!                                  record audio and print level statistics
-//!   sgxtool sheet <frames> <out.png> <file>...
+//!   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
 //!                                  run each image and tile the last frames
 
 mod png;
@@ -41,7 +41,7 @@ const USAGE: &str = "usage:
   sgxtool trace <file> [count] [from-frame] [frame:buttons ...]
   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
     buttons: i ii select run up down left right, joined with +
-  sgxtool sheet <frames> <out.png> <file>...
+  sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
   sgxtool vdc <file> <frames>
   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
@@ -308,7 +308,11 @@ fn shot(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), S
 }
 
 /// Contact sheet: each image's last frame, scaled to 256x240, four per row.
-fn sheet(frames: u64, out: &Path, paths: &[String]) -> Result<(), String> {
+fn sheet(frames: u64, out: &Path, args: &[String]) -> Result<(), String> {
+    // Arguments of the form frame:buttons are inputs applied to every image.
+    let (inputs, paths): (Vec<String>, Vec<String>) =
+        args.iter().cloned().partition(|a| parse_input(a).is_ok());
+    let inputs = parse_inputs(&inputs)?;
     const CELL_W: usize = 256;
     const CELL_H: usize = 240;
     const COLUMNS: usize = 4;
@@ -320,7 +324,8 @@ fn sheet(frames: u64, out: &Path, paths: &[String]) -> Result<(), String> {
         let path = Path::new(p);
         let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut system = new_system(cart);
-        for _ in 0..frames {
+        for n in 0..frames {
+            system.set_pad(0, held(&inputs, n));
             system.run_frame();
         }
         let f = system.frame();
@@ -352,19 +357,43 @@ fn vdc_dump(path: &Path, frames: u64) -> Result<(), String> {
     for _ in 0..frames {
         system.run_frame();
     }
-    let vdc = &system.bus().vdc;
+    let bus = system.bus();
+    let mut vdcs = vec![("VDC1", &bus.vdc)];
+    if let Some(sgx) = &bus.sgx {
+        vdcs.push(("VDC2", &sgx.vdc2));
+    }
+    println!(
+        "     {}",
+        vdcs.iter()
+            .map(|(n, _)| format!("{n:>6}"))
+            .collect::<String>()
+    );
     for (i, name) in NAMES.iter().enumerate() {
         if *name != "-" {
-            println!("{i:02X} {name:<5} {:04X}", vdc.registers()[i]);
+            let values: String = vdcs
+                .iter()
+                .map(|(_, v)| format!("  {:04X}", v.registers()[i]))
+                .collect();
+            println!("{i:02X} {name:<5}{values}");
         }
     }
-    let (start, end) = vdc.display_window();
-    println!(
-        "display lines {start}..{end}, width {} px, hblank {} dots, dot clock {:?}",
-        vdc.display_width(),
-        vdc.hblank_dots(),
-        system.bus().vce.dot_clock()
-    );
+    for (n, vdc) in &vdcs {
+        let (start, end) = vdc.display_window();
+        println!(
+            "{n}: display lines {start}..{end}, width {} px, hblank {} dots",
+            vdc.display_width(),
+            vdc.hblank_dots(),
+        );
+    }
+    println!("dot clock {:?}", bus.vce.dot_clock());
+    if let Some(sgx) = &bus.sgx {
+        let r: Vec<String> = (0..6).map(|i| format!("{:02X}", sgx.vpc.read(i))).collect();
+        println!(
+            "VPC $08-$0D: {}  ST0-2 -> VDC{}",
+            r.join(" "),
+            1 + u8::from(sgx.vpc.st_to_vdc2())
+        );
+    }
     Ok(())
 }
 

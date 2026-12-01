@@ -13,6 +13,7 @@ pub mod psg;
 pub mod system;
 pub mod vce;
 pub mod vdc;
+pub mod vpc;
 
 pub use cart::{Cartridge, Model, Region};
 pub use frame::Frame;

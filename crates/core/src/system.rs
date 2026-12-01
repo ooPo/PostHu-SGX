@@ -11,7 +11,8 @@ use crate::frame::Frame;
 use crate::joypad::Joypad;
 use crate::psg::Psg;
 use crate::vce::Vce;
-use crate::vdc::Vdc;
+use crate::vdc::{Layers, Vdc};
+use crate::vpc::Vpc;
 
 /// Master clock cycles per scanline and scanlines per frame (NTSC).
 pub const MASTER_PER_LINE: u32 = 1365;
@@ -41,16 +42,27 @@ pub fn work_ram_size(model: Model) -> usize {
 pub struct Bus {
     pub cart: Cartridge,
     pub ram: Vec<u8>,
+    /// The (first) VDC.
     pub vdc: Vdc,
+    /// SuperGrafx only: the second VDC and the priority controller.
+    pub sgx: Option<SuperGrafxVideo>,
     pub vce: Vce,
     pub joypad: Joypad,
     pub psg: Psg,
-    // Later milestones add: second VDC and VPC, CD-ROM.
+    // A later milestone adds the CD-ROM unit.
+}
+
+/// The SuperGrafx's extra video hardware.
+pub struct SuperGrafxVideo {
+    pub vdc2: Vdc,
+    pub vpc: Vpc,
 }
 
 /// Which device an I/O page offset selects.
 enum IoTarget {
     Vdc(u8),
+    Vdc2(u8),
+    Vpc(u8),
     Vce(u8),
     Psg(u8),
     Joypad,
@@ -61,10 +73,15 @@ impl Bus {
     pub fn new(cart: Cartridge) -> Self {
         let ram = vec![0; work_ram_size(cart.model())];
         let joypad = Joypad::new(cart.region());
+        let sgx = (cart.model() == Model::SuperGrafx).then(|| SuperGrafxVideo {
+            vdc2: Vdc::new(),
+            vpc: Vpc::new(),
+        });
         Self {
             cart,
             ram,
             vdc: Vdc::new(),
+            sgx,
             vce: Vce::new(),
             joypad,
             psg: Psg::new(),
@@ -79,10 +96,12 @@ impl Bus {
         match offset {
             0x0000..=0x03FF => match self.cart.model() {
                 Model::PcEngine => IoTarget::Vdc(offset as u8 & 3),
-                // SuperGrafx: VDC1 at $00-$07, VPC at $08-$0F, VDC2 at $10-$17.
-                // Only VDC1 is emulated so far.
+                // SuperGrafx: VDC1 at $00-$07, VPC at $08-$0F, VDC2 at
+                // $10-$17, nothing at $18-$1F; repeated every 32 bytes.
                 Model::SuperGrafx => match offset & 0x1F {
                     0x00..=0x07 => IoTarget::Vdc(offset as u8 & 3),
+                    0x08..=0x0F => IoTarget::Vpc(offset as u8 & 7),
+                    0x10..=0x17 => IoTarget::Vdc2(offset as u8 & 3),
                     _ => IoTarget::None,
                 },
             },
@@ -112,6 +131,8 @@ impl cpu::Bus for Bus {
         }
         match self.io_target((addr & 0x1FFF) as u16) {
             IoTarget::Vdc(port) => self.vdc.read(port),
+            IoTarget::Vdc2(port) => self.sgx.as_mut().map_or(0xFF, |s| s.vdc2.read(port)),
+            IoTarget::Vpc(reg) => self.sgx.as_ref().map_or(0xFF, |s| s.vpc.read(reg)),
             IoTarget::Vce(reg) => self.vce.read(reg),
             IoTarget::Joypad => self.joypad.read(),
             // The PSG is write-only (the CPU answers these reads itself).
@@ -128,6 +149,16 @@ impl cpu::Bus for Bus {
             }
             0xFF => match self.io_target((addr & 0x1FFF) as u16) {
                 IoTarget::Vdc(port) => self.vdc.write(port, value),
+                IoTarget::Vdc2(port) => {
+                    if let Some(s) = &mut self.sgx {
+                        s.vdc2.write(port, value);
+                    }
+                }
+                IoTarget::Vpc(reg) => {
+                    if let Some(s) = &mut self.sgx {
+                        s.vpc.write(reg, value);
+                    }
+                }
                 IoTarget::Vce(reg) => self.vce.write(reg, value),
                 IoTarget::Psg(reg) => self.psg.write(reg, value),
                 IoTarget::Joypad => self.joypad.write(value),
@@ -138,7 +169,16 @@ impl cpu::Bus for Bus {
     }
 
     fn irq_lines(&mut self) -> u8 {
-        if self.vdc.irq() { cpu::IRQ1 } else { 0 }
+        // Both VDCs drive the IRQ1 line.
+        let vdc2 = self.sgx.as_ref().is_some_and(|s| s.vdc2.irq());
+        if self.vdc.irq() || vdc2 { cpu::IRQ1 } else { 0 }
+    }
+
+    fn write_vdc_direct(&mut self, port: u8, value: u8) {
+        match &mut self.sgx {
+            Some(s) if s.vpc.st_to_vdc2() => s.vdc2.write(port, value),
+            _ => self.vdc.write(port, value),
+        }
     }
 }
 
@@ -154,6 +194,7 @@ pub struct System {
     /// Master cycles into the current line at which its display starts.
     draw_at: u32,
     line_buffer: Vec<u16>,
+    layers: [Vec<Layers>; 2],
 }
 
 impl System {
@@ -171,6 +212,7 @@ impl System {
             line_drawn: false,
             draw_at: 0,
             line_buffer: Vec::new(),
+            layers: Default::default(),
         };
         system.begin_frame();
         system
@@ -229,6 +271,9 @@ impl System {
 
     fn begin_frame(&mut self) {
         self.bus.vdc.begin_frame();
+        if let Some(s) = &mut self.bus.sgx {
+            s.vdc2.begin_frame();
+        }
         let width = self.bus.vce.dot_clock().output_width();
         self.frame.resize(width, VISIBLE_LINES as usize);
         self.begin_line(0);
@@ -239,6 +284,9 @@ impl System {
     /// clock set) has passed, so the CPU can change registers for it first.
     fn begin_line(&mut self, line: u32) {
         self.bus.vdc.begin_line(line);
+        if let Some(s) = &mut self.bus.sgx {
+            s.vdc2.begin_line(line);
+        }
         let dot = self.bus.vce.dot_clock().master_per_dot();
         self.draw_at = (self.bus.vdc.hblank_dots() * dot).min(MASTER_PER_LINE - 1);
     }
@@ -254,6 +302,9 @@ impl System {
             if !self.line_drawn && self.line_pos >= self.draw_at {
                 self.line_drawn = true;
                 self.bus.vdc.begin_display_period();
+                if let Some(s) = &mut self.bus.sgx {
+                    s.vdc2.begin_display_period();
+                }
                 if (FIRST_VISIBLE_LINE..FIRST_VISIBLE_LINE + VISIBLE_LINES).contains(&self.line) {
                     self.draw_line((self.line - FIRST_VISIBLE_LINE) as usize);
                 }
@@ -281,11 +332,34 @@ impl System {
         let width = self.frame.width();
         let pixels = &mut self.frame.pixels_mut()[row * width..(row + 1) * width];
         let vce = &self.bus.vce;
-        if !self.bus.vdc.in_display() {
+        let vdc2_in_display = self.bus.sgx.as_ref().is_some_and(|s| s.vdc2.in_display());
+        if !self.bus.vdc.in_display() && !vdc2_in_display {
             pixels.fill(vce.overscan());
             return;
         }
-        self.bus.vdc.render_line(&mut self.line_buffer);
+        match &mut self.bus.sgx {
+            None => self.bus.vdc.render_line(&mut self.line_buffer),
+            Some(s) => {
+                // Render each VDC's layers (empty outside its display
+                // window), then let the VPC pick each pixel.
+                let width = self.bus.vdc.display_width();
+                for (vdc, layers) in [&mut self.bus.vdc, &mut s.vdc2]
+                    .into_iter()
+                    .zip(&mut self.layers)
+                {
+                    if vdc.in_display() {
+                        vdc.render_layers(layers);
+                    } else {
+                        layers.clear();
+                    }
+                    layers.resize(width.max(layers.len()), Layers::default());
+                }
+                self.line_buffer.clear();
+                self.line_buffer.extend(
+                    (0..width).map(|x| s.vpc.mix(x, [&self.layers[0][x], &self.layers[1][x]])),
+                );
+            }
+        }
         let active = self.line_buffer.len();
         // Offset of the active area within the row; negative crops it.
         let left = (width as isize - active as isize) / 2;
@@ -354,6 +428,60 @@ mod tests {
             bus.vdc.begin_line(line);
         }
         assert_eq!(cpu::Bus::irq_lines(&mut bus), cpu::IRQ1);
+    }
+
+    #[test]
+    fn supergrafx_io_map_and_st_routing() {
+        use cpu::Bus as _;
+        let mut bus = Bus::new(cart(Model::SuperGrafx));
+        let io = 0x1F_E000;
+        // Select CR on each VDC and enable vblank interrupts on VDC2 only,
+        // via a mirror 32 bytes up.
+        bus.write(io | 0x30, 5);
+        bus.write(io | 0x32, 0x08);
+        let sgx = bus.sgx.as_mut().unwrap();
+        assert_eq!(
+            sgx.vdc2.registers()[5],
+            0x0008,
+            "$10-$17 (mirrored) is VDC2"
+        );
+        assert_eq!(bus.vdc.registers()[5], 0, "VDC1 untouched");
+
+        // VPC at $08-$0F.
+        bus.write(io | 0x08, 0x5A);
+        assert_eq!(bus.read(io | 0x08), 0x5A);
+
+        // ST0/ST1 follow the VPC's select register.
+        bus.write_vdc_direct(0, 6);
+        bus.write_vdc_direct(2, 0x34);
+        assert_eq!(bus.vdc.registers()[6], 0x34, "ST1 to VDC1 by default");
+        bus.write(io | 0x0E, 1);
+        bus.write_vdc_direct(0, 6);
+        bus.write_vdc_direct(2, 0x56);
+        assert_eq!(
+            bus.sgx.as_ref().unwrap().vdc2.registers()[6],
+            0x56,
+            "ST1 to VDC2"
+        );
+
+        // VDC2's interrupt reaches IRQ1.
+        let vdc2 = &mut bus.sgx.as_mut().unwrap().vdc2;
+        vdc2.begin_frame();
+        for line in 0..LINES_PER_FRAME {
+            vdc2.begin_line(line);
+        }
+        assert_eq!(bus.irq_lines(), cpu::IRQ1);
+    }
+
+    #[test]
+    fn pc_engine_has_no_second_vdc() {
+        use cpu::Bus as _;
+        let mut bus = Bus::new(cart(Model::PcEngine));
+        assert!(bus.sgx.is_none());
+        // $0010 mirrors VDC1 on a PC Engine.
+        bus.write(0x1F_E010, 5);
+        bus.write(0x1F_E012, 0x08);
+        assert_eq!(bus.vdc.registers()[5], 0x0008);
     }
 
     #[test]
