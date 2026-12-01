@@ -45,4 +45,6 @@
 8. **CD-ROM²** ✅ CD images (cue/bin), the CD interface and drive, CD audio,
    ADPCM, 64 KiB CD RAM, Super System Card RAM; System Card 1.0-3.0 (user
    supplied). 8 of 9 test discs run; the ninth needs the Arcade Card.
-9. **Next:** Arcade Card; `.chd` images; a CD sweep.
+9. **CHD images** ✅ through the `chd` crate; byte-identical to the cue
+   versions of the test discs.
+10. **Next:** Arcade Card; a CD sweep.

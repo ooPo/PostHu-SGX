@@ -66,7 +66,7 @@ fn scripted_buttons(frame: u64) -> u8 {
     if frame < 240 || frame % 150 >= 6 {
         return 0;
     }
-    if (frame / 150) % 2 == 0 {
+    if (frame / 150).is_multiple_of(2) {
         buttons::RUN
     } else {
         buttons::I

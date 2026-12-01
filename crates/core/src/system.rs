@@ -551,10 +551,12 @@ impl System {
 
     /// Loads a CD game: the System Card image becomes the card and the
     /// disc goes in an attached CD-ROM² unit.
-    pub fn open_cd(system_card: &std::path::Path, cue: &std::path::Path) -> Result<Self, String> {
+    /// `disc` is a `.cue` sheet or a `.chd` image.
+    pub fn open_cd(system_card: &std::path::Path, disc: &std::path::Path) -> Result<Self, String> {
         let cart =
             Cartridge::load(system_card).map_err(|e| format!("{}: {e}", system_card.display()))?;
-        let disc = Disc::open(cue).map_err(|e| format!("{}: {e}", cue.display()))?;
+        let image = disc;
+        let disc = Disc::open(image).map_err(|e| format!("{}: {e}", image.display()))?;
         let mut system = System::new(cart);
         system.attach_cd(Some(disc));
         Ok(system)

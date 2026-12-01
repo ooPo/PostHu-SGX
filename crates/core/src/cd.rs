@@ -688,12 +688,13 @@ impl CdUnit {
             return false;
         }
         self.audio_frames.clear();
-        self.audio_frames.extend(raw.chunks_exact(4).map(|f| {
-            (
-                i16::from_le_bytes([f[0], f[1]]),
-                i16::from_le_bytes([f[2], f[3]]),
-            )
-        }));
+        self.audio_frames
+            .extend(raw.as_chunks::<4>().0.iter().map(|f| {
+                (
+                    i16::from_le_bytes([f[0], f[1]]),
+                    i16::from_le_bytes([f[2], f[3]]),
+                )
+            }));
         true
     }
 

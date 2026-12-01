@@ -38,13 +38,10 @@ use posthu_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Loads a card image, or a `.cue` CD image with the System Card named by
-/// `POSTHU_BIOS`.
+/// Loads a card image, or a CD image (`.cue`/`.chd`) with the System Card
+/// named by `POSTHU_BIOS`.
 fn load_system(path: &Path) -> Result<System, String> {
-    let is_cue = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
-    let system = if is_cue {
+    let system = if posthu_core::disc::is_disc_image(path) {
         let bios = std::env::var_os("POSTHU_BIOS")
             .ok_or("CD images need a System Card: set POSTHU_BIOS to its path")?;
         System::open_cd(Path::new(&bios), path)?

@@ -47,9 +47,9 @@ authors. The programs themselves are not part of this repository.</sub>
   emulation.
 - **Cards:** all HuCard sizes, including the split 384 KiB layout, the
   Street Fighter II' bank switcher and Populous's on-card RAM.
-- **CD-ROM² and Super CD-ROM²:** `.cue`/`.bin` images with your own System
-  Card; the drive, CD audio, ADPCM voice samples and the Super System Card's
-  extra RAM.
+- **CD-ROM² and Super CD-ROM²:** `.cue`/`.bin` or compressed `.chd` images
+  with your own System Card; the drive, CD audio, ADPCM voice samples and the
+  Super System Card's extra RAM.
 - **Saving:** backup RAM (as on a Duo or with a Tennokoe) saved per game,
   and save states in ten slots per game.
 - **Playing:** keyboard or gamepad, optional five-player multitap, pause,
@@ -64,7 +64,7 @@ authors. The programs themselves are not part of this repository.</sub>
 - **Clean-room and BSD licensed:** written from documentation, not from
   other emulators' source.
 
-Not yet supported: the Arcade Card (Arcade CD-ROM² games) and `.chd` images.
+Not yet supported: the Arcade Card (Arcade CD-ROM² games).
 
 ## No game data included
 
@@ -78,12 +78,16 @@ The emulator is written from public hardware documentation
 
 ## Building
 
-Requires Rust 1.85+ and SDL3 (`brew install sdl3` on macOS).
+Requires Rust 1.89+ and SDL3 (`brew install sdl3` on macOS).
 
 ```sh
 cargo build --release
 cargo test
 ```
+
+`.chd` support uses the BSD-licensed [`chd`](https://crates.io/crates/chd)
+crate and its pure-Rust decompressors; build with `--no-default-features` to
+leave it out.
 
 ## Running
 
@@ -91,8 +95,9 @@ cargo test
 cargo run --release -p posthu-sgx -- path/to/game.pce
 ```
 
-`.sgx` files run as SuperGrafx, `.cue` files as CD-ROM² games (see
-`system_card` below), everything else as PC Engine. Files tagged
+`.sgx` files run as SuperGrafx, `.cue` and `.chd` files as CD-ROM² games
+(see `system_card` below), everything else as PC Engine. To make a `.chd`,
+use MAME's `chdman createcd -i game.cue -o game.chd` (Homebrew: `rom-tools`). Files tagged
 `(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console);
 untagged files are checked for a region test in their boot code.
 
@@ -157,7 +162,7 @@ cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet
 ```
 
 `POSTHU_MULTITAP=1` attaches the multitap in the tools as well.
-`POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue` images.
+`POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue`/`.chd` images.
 `POSTHU_STATS=1` makes the window app print its average frame rate on exit.
 
 ## Tests

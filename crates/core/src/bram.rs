@@ -72,11 +72,11 @@ impl BackupRam {
         if !self.unlocked {
             return;
         }
-        if let Some(b) = self.data.get_mut(usize::from(offset)) {
-            if *b != value {
-                *b = value;
-                self.dirty = true;
-            }
+        if let Some(b) = self.data.get_mut(usize::from(offset))
+            && *b != value
+        {
+            *b = value;
+            self.dirty = true;
         }
     }
 

@@ -65,8 +65,17 @@ impl std::error::Error for DiscError {}
 
 /// Where a file's sectors come from.
 enum Source {
-    File { path: PathBuf, handle: Option<File> },
+    File {
+        path: PathBuf,
+        handle: Option<File>,
+    },
     Memory(Vec<u8>),
+    /// Frames of the disc's CHD file, starting at `first_frame`.
+    #[cfg(feature = "chd")]
+    Chd {
+        first_frame: u32,
+        audio: bool,
+    },
 }
 
 struct DiscFile {
@@ -97,12 +106,16 @@ impl DiscFile {
                 f.seek(SeekFrom::Start(pos as u64))?;
                 f.read_exact(out)
             }
+            #[cfg(feature = "chd")]
+            Source::Chd { .. } => unreachable!("CHD frames are read through Disc::read_sector"),
         }
     }
 }
 
 pub struct Disc {
     files: Vec<DiscFile>,
+    #[cfg(feature = "chd")]
+    chd: Option<crate::chd_image::ChdReader>,
     tracks: Vec<Track>,
     /// LBA of the lead-out (end of the last track).
     leadout: u32,
@@ -159,7 +172,59 @@ fn words(line: &str) -> Vec<String> {
 
 impl Disc {
     /// Opens a cue sheet; track files are found next to it.
-    pub fn open(cue: &Path) -> Result<Self, DiscError> {
+    /// Opens a disc image: a `.cue` sheet (track files next to it) or, with
+    /// the `chd` feature, a `.chd` file.
+    pub fn open(path: &Path) -> Result<Self, DiscError> {
+        #[cfg(feature = "chd")]
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("chd"))
+        {
+            return Self::open_chd(path);
+        }
+        Self::open_cue(path)
+    }
+
+    #[cfg(feature = "chd")]
+    fn open_chd(path: &Path) -> Result<Self, DiscError> {
+        let (reader, chd_tracks) = crate::chd_image::ChdReader::open(path)?;
+        let mut files = Vec::new();
+        let mut tracks = Vec::new();
+        let mut lba = 0;
+        for t in &chd_tracks {
+            // A pregap that is not stored occupies disc addresses but no frames.
+            let (stored_start, index1) = if t.pregap_stored {
+                (lba, lba + t.pregap)
+            } else {
+                (lba + t.pregap, lba + t.pregap)
+            };
+            files.push(DiscFile {
+                source: Source::Chd {
+                    first_frame: t.first_frame,
+                    audio: t.kind == TrackKind::Audio,
+                },
+                sector_size: RAW_SECTOR,
+                start: stored_start,
+                sectors: t.frames,
+            });
+            let end = stored_start + t.frames;
+            tracks.push(Track {
+                number: t.number,
+                kind: t.kind,
+                start: index1,
+                end,
+            });
+            lba = end;
+        }
+        Ok(Self {
+            files,
+            chd: Some(reader),
+            tracks,
+            leadout: lba,
+        })
+    }
+
+    fn open_cue(cue: &Path) -> Result<Self, DiscError> {
         let text = std::fs::read_to_string(cue).map_err(|e| DiscError::Io(cue.to_path_buf(), e))?;
         let dir = cue.parent().unwrap_or(Path::new("."));
         Self::from_cue(&text, |name| {
@@ -291,6 +356,8 @@ impl Disc {
             .collect();
         Ok(Self {
             files,
+            #[cfg(feature = "chd")]
+            chd: None,
             tracks,
             leadout,
         })
@@ -318,10 +385,49 @@ impl Disc {
         self.tracks.iter().find(|t| t.number == number)
     }
 
-    fn file_for(&mut self, lba: u32) -> Option<&mut DiscFile> {
-        self.files
+    /// Reads `out.len()` bytes at `offset` within the sector at `lba`.
+    /// Addresses inside the disc with no stored data (unstored pregaps)
+    /// read as zeros.
+    fn read_sector(&mut self, lba: u32, offset: usize, out: &mut [u8]) -> std::io::Result<()> {
+        let Some(file) = self
+            .files
             .iter_mut()
             .find(|f| lba >= f.start && lba < f.start + f.sectors)
+        else {
+            if lba < self.leadout {
+                out.fill(0);
+                return Ok(());
+            }
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        };
+        let sector = lba - file.start;
+        match file.source {
+            #[cfg(feature = "chd")]
+            Source::Chd { first_frame, audio } => {
+                let chd = self.chd.as_mut().expect("CHD sources come with a reader");
+                chd.read(first_frame + sector, offset, out, audio)
+            }
+            _ => {
+                if file.sector_size != RAW_SECTOR && offset == 0 && out.len() == RAW_SECTOR {
+                    // A 2048-byte data file has no raw sectors (and no audio).
+                    out.fill(0);
+                    return Ok(());
+                }
+                file.read(sector, offset, out)
+            }
+        }
+    }
+
+    fn data_offset(&self, lba: u32) -> usize {
+        let file = self
+            .files
+            .iter()
+            .find(|f| lba >= f.start && lba < f.start + f.sectors);
+        if file.is_some_and(|f| f.sector_size == DATA_SECTOR) {
+            0
+        } else {
+            16
+        }
     }
 
     /// Reads the 2048 bytes of user data of a data sector.
@@ -330,28 +436,26 @@ impl Disc {
         lba: u32,
         out: &mut [u8; DATA_SECTOR],
     ) -> Result<(), std::io::Error> {
-        let file = self
-            .file_for(lba)
-            .ok_or(std::io::ErrorKind::UnexpectedEof)?;
-        let offset = if file.sector_size == RAW_SECTOR {
-            16
-        } else {
-            0
-        };
-        file.read(lba - file.start, offset, out)
+        if lba >= self.leadout {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let offset = self.data_offset(lba);
+        self.read_sector(lba, offset, out)
     }
 
     /// Reads a raw 2352-byte sector: 588 stereo 16-bit samples on audio tracks.
     pub fn read_raw(&mut self, lba: u32, out: &mut [u8; RAW_SECTOR]) -> Result<(), std::io::Error> {
-        let file = self
-            .file_for(lba)
-            .ok_or(std::io::ErrorKind::UnexpectedEof)?;
-        if file.sector_size != RAW_SECTOR {
-            out.fill(0);
-            return Ok(());
-        }
-        file.read(lba - file.start, 0, out)
+        self.read_sector(lba, 0, out)
     }
+}
+
+/// Whether `path` names a disc image this build can open: `.cue`, and
+/// `.chd` with the `chd` feature.
+pub fn is_disc_image(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    ext.as_deref() == Some("cue") || (cfg!(feature = "chd") && ext.as_deref() == Some("chd"))
 }
 
 /// Converts a number (0-99) to binary-coded decimal.
@@ -461,6 +565,46 @@ FILE "t3.bin" BINARY
             Disc::from_memory("", vec![]),
             Err(DiscError::NoTracks)
         ));
+    }
+
+    /// For every `.chd` in `cdroms/` with a matching `<name>/<name>.cue`,
+    /// the CHD must give the same tracks and the same bytes as the cue.
+    #[cfg(feature = "chd")]
+    #[test]
+    fn local_chd_images_match_their_cue_sheets() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cdroms");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            eprintln!("skipping: no {}", dir.display());
+            return;
+        };
+        let mut compared = 0;
+        for chd_path in entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "chd"))
+        {
+            let stem = chd_path.file_stem().unwrap().to_string_lossy().into_owned();
+            let cue_path = dir.join(&stem).join(format!("{stem}.cue"));
+            if !cue_path.exists() {
+                continue;
+            }
+            let mut chd = Disc::open(&chd_path).unwrap();
+            let mut cue = Disc::open(&cue_path).unwrap();
+            assert_eq!(chd.tracks(), cue.tracks(), "{stem}: track table");
+            assert_eq!(chd.leadout(), cue.leadout(), "{stem}: lead-out");
+            let mut lbas: Vec<u32> = (0..cue.leadout()).step_by(53).collect();
+            for t in cue.tracks().to_vec() {
+                lbas.extend([t.start, t.end - 1]);
+            }
+            let (mut a, mut b) = ([0u8; RAW_SECTOR], [0u8; RAW_SECTOR]);
+            for lba in lbas {
+                chd.read_raw(lba, &mut a).unwrap();
+                cue.read_raw(lba, &mut b).unwrap();
+                assert!(a == b, "{stem}: sector {lba} differs");
+            }
+            compared += 1;
+        }
+        eprintln!("compared {compared} CHD images with their cue sheets");
     }
 
     /// Checks the real discs in `cdroms/` (git-ignored) when present: every

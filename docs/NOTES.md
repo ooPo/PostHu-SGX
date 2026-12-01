@@ -75,6 +75,15 @@ whole sector is made available at once.
 | The Super System Card answers $AA $55 $03 at $18C5-$18C7; the US card returns them bit-reversed ($55 $AA $C0) | The US BIOS compares against the reversed values and hard-codes version 3. The Dynastic Hero refuses to start otherwise. |
 | `$D9` (audio end) mode 2 returns its status at once | The BIOS does not wait for it and flushes it when it next finds the drive busy; holding it back hangs The Dynastic Hero. |
 
+### CHD images
+
+Read with the `chd` crate (feature `chd`, on by default). Tracks come from
+the `CHT2`/`CHTR` metadata: `FRAMES` frames are stored per track, starting on
+a multiple of 4 within the file; a `PGTYPE` beginning with `V` means the
+pregap is among them, otherwise the pregap plays as silence. Audio is stored
+big-endian and swapped on reading. The local-disc test checks that each CHD
+in `cdroms/` gives the same track table and the same bytes as its cue sheet.
+
 ### Approximations
 
 | Area | Current choice | Doubt |

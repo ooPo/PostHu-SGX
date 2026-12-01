@@ -6,7 +6,7 @@ members = ["crates/core", "crates/frontend", "crates/tools"]
 version = "0.1.0"
 edition = "2024"
 license = "BSD-3-Clause"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [workspace.dependencies]
 posthu-core = { path = "crates/core" }

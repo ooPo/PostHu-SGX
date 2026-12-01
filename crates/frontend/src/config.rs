@@ -38,7 +38,7 @@ multitap = false
 # Backup RAM (Tennokoe / CD-ROM / Duo), saved per game.
 backup_ram = true
 
-# System Card images for CD-ROM² games (.cue files). Use a Super System Card
+# System Card images for CD-ROM² games (.cue/.chd). Use a Super System Card
 # (version 3.0) to play Super CD-ROM² games too. system_card_us, if set, is
 # used for discs tagged (USA). Paths may be relative to this folder.
 # system_card = bios/Super CD-ROM System (Japan) (v3.0).pce

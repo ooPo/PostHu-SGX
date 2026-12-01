@@ -1,6 +1,6 @@
 //! PostHu-SGX: SDL3 desktop app.
 //!
-//!   posthu-sgx <card image (.pce/.sgx) or CD image (.cue)>
+//!   posthu-sgx <card image (.pce/.sgx) or CD image (.cue/.chd)>
 //!
 //! Dropping a file on the window loads it. CD images run with the System
 //! Card set in the settings file. Settings, backup RAM,
@@ -52,7 +52,9 @@ const HELP: &str = "F5 save · F7 load · 0-9 slot · P pause · Tab fast · F3 
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: posthu-sgx <card image (.pce/.sgx) or CD image (.cue)>\n\nkeys: {HELP}");
+        eprintln!(
+            "usage: posthu-sgx <card image (.pce/.sgx) or CD image (.cue/.chd)>\n\nkeys: {HELP}"
+        );
         return ExitCode::FAILURE;
     };
     match run(Path::new(&path)) {
@@ -180,10 +182,7 @@ struct Session {
 
 impl Session {
     fn load(path: &Path, settings: &Settings, data_dir: &Path) -> Result<Self, String> {
-        let is_cue = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
-        let mut system = if is_cue {
+        let mut system = if posthu_core::disc::is_disc_image(path) {
             let card = settings.system_card_for(path, data_dir).ok_or_else(|| {
                 format!(
                     "{}: CD games need a System Card; set system_card in {}",
@@ -213,10 +212,10 @@ impl Session {
             data_dir: data_dir.to_path_buf(),
         };
         let mut session = session;
-        if let Ok(bytes) = std::fs::read(session.bram_path()) {
-            if let Some(bram) = session.system.backup_ram_mut() {
-                bram.load(&bytes);
-            }
+        if let Ok(bytes) = std::fs::read(session.bram_path())
+            && let Some(bram) = session.system.backup_ram_mut()
+        {
+            bram.load(&bytes);
         }
         Ok(session)
     }
