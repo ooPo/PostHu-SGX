@@ -2,8 +2,8 @@
 
 A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
 
-**Status:** milestone 1 of [docs/PLAN.md](docs/PLAN.md). The HuC6280 CPU runs games' code,
-but there is no video yet: the window shows a test pattern.
+**Status:** milestone 2 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 games
+boot and play with graphics. No sound yet; SuperGrafx games show only their first video layer.
 
 ## No game data included
 
@@ -29,8 +29,17 @@ cargo test
 cargo run --release -p sgx-frontend -- path/to/game.pce
 ```
 
-`.sgx` files run as SuperGrafx, everything else as PC Engine. Esc quits; drop a
-file on the window to load it.
+`.sgx` files run as SuperGrafx, everything else as PC Engine. Files tagged
+`(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console).
+
+| Pad | Keyboard |
+|---|---|
+| D-pad | Arrow keys |
+| I / II | X / Z |
+| Select | Right Shift or Backspace |
+| Run | Enter |
+
+Esc quits; drop a file on the window to load it.
 
 ### Tools
 
@@ -39,6 +48,8 @@ cargo run -p sgx-tools -- info game.pce        # what the loader sees
 cargo run -p sgx-tools -- scan roms/           # load every image in a folder
 cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
 cargo run -p sgx-tools -- trace game.pce 200   # CPU instruction trace from reset
+cargo run -p sgx-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
+cargo run -p sgx-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
 ```
 
 ## Tests

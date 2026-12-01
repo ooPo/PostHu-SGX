@@ -14,6 +14,15 @@ pub const COPIER_HEADER_SIZE: usize = 512;
 /// The largest plain HuCard is 2.5 MiB (Street Fighter II' with its mapper).
 pub const MAX_ROM_SIZE: usize = 0x28_0000;
 
+/// Which market the console is from, as reported by the I/O port. US games
+/// refuse to run on a Japanese console and some Japanese games the reverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Region {
+    Japan,
+    /// TurboGrafx-16 (North America).
+    Usa,
+}
+
 /// Which console a card image is meant for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
@@ -59,6 +68,7 @@ impl std::error::Error for CartError {}
 pub struct Cartridge {
     rom: Vec<u8>,
     model: Model,
+    region: Region,
     had_copier_header: bool,
     /// ROM offset for each of the 128 card banks ($00-$7F).
     bank_map: [usize; 128],
@@ -92,6 +102,7 @@ impl Cartridge {
         Ok(Self {
             rom: bytes,
             model,
+            region: Region::Japan,
             had_copier_header,
             bank_map,
         })
@@ -105,10 +116,34 @@ impl Cartridge {
         }
     }
 
-    /// Reads an image from disk, choosing the model from its extension.
+    /// Guesses the region from a file name: a `(USA)` or `(U)` tag means a
+    /// TurboGrafx-16 card, anything else a PC Engine card.
+    pub fn region_for_path(path: &Path) -> Region {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_uppercase());
+        match name {
+            Some(n) if n.contains("(USA") || n.contains("(U)") => Region::Usa,
+            _ => Region::Japan,
+        }
+    }
+
+    /// Reads an image from disk, choosing the model from its extension and
+    /// the region from its name.
     pub fn load(path: &Path) -> Result<Self, LoadError> {
         let bytes = std::fs::read(path).map_err(LoadError::Io)?;
-        Self::from_bytes(bytes, Self::model_for_path(path)).map_err(LoadError::Cart)
+        let mut cart =
+            Self::from_bytes(bytes, Self::model_for_path(path)).map_err(LoadError::Cart)?;
+        cart.region = Self::region_for_path(path);
+        Ok(cart)
+    }
+
+    pub fn region(&self) -> Region {
+        self.region
+    }
+
+    pub fn set_region(&mut self, region: Region) {
+        self.region = region;
     }
 
     pub fn rom(&self) -> &[u8] {
@@ -147,27 +182,26 @@ impl Cartridge {
 
 /// Maps the 128 card banks onto a ROM of `banks` banks.
 ///
-/// Power-of-two ROMs simply mirror. Other sizes are built from two chips: the
-/// largest power-of-two part decoded at $00-$3F and the remainder at $40-$7F,
-/// each mirrored within its half (e.g. 384 KiB = 256 KiB + 128 KiB).
-/// ROMs over 1 MiB show their first 1 MiB until a mapper is implemented.
+/// - Power-of-two sizes mirror across the whole range.
+/// - 384 KiB cards are a 256 KiB chip at $00-$3F and a 128 KiB chip at
+///   $40-$7F, each mirrored within its half.
+/// - Other sizes are linear; banks past the end mirror the part above the
+///   largest power of two (e.g. 768 KiB: $60-$7F mirror $40-$5F).
+/// - ROMs over 1 MiB show their first 1 MiB until a mapper is implemented.
 fn bank_map(banks: usize) -> [usize; 128] {
     let mut map = [0; 128];
-    if banks.is_power_of_two() || banks >= 128 {
-        let span = banks.min(128);
-        for (b, entry) in map.iter_mut().enumerate() {
-            *entry = (b % span) * BANK_SIZE;
-        }
-    } else {
-        let first = 1 << banks.ilog2();
-        let rest = banks - first;
-        for (b, entry) in map.iter_mut().enumerate() {
-            *entry = if b < 64 {
-                b % first
-            } else {
-                first + (b - 64) % rest
-            } * BANK_SIZE;
-        }
+    for (b, entry) in map.iter_mut().enumerate() {
+        let bank = if banks.is_power_of_two() || banks >= 128 {
+            b % banks.min(128)
+        } else if banks == 48 {
+            if b < 64 { b % 32 } else { 32 + (b - 64) % 16 }
+        } else if b < banks {
+            b
+        } else {
+            let first = 1 << banks.ilog2();
+            first + (b - first) % (banks - first)
+        };
+        *entry = bank * BANK_SIZE;
     }
     map
 }
@@ -283,6 +317,42 @@ mod tests {
         assert_eq!(cart.read(0x4F, 0), 47);
         assert_eq!(cart.read(0x50, 0), 32, "and mirrored");
         assert_eq!(cart.read(0x7F, 0x1FFF), 47);
+    }
+
+    #[test]
+    fn odd_sizes_are_linear() {
+        // 29 banks (232 KiB), each filled with its own index.
+        let rom: Vec<u8> = (0..29u8)
+            .flat_map(|b| std::iter::repeat_n(b, BANK_SIZE))
+            .collect();
+        let cart = Cartridge::from_bytes(rom, Model::PcEngine).unwrap();
+        assert_eq!(cart.read(0x18, 0), 24);
+        assert_eq!(cart.read(0x1C, 0), 28);
+        assert_eq!(
+            cart.read(0x1D, 0),
+            16,
+            "past the end mirrors the part above 128 KiB"
+        );
+    }
+
+    #[test]
+    fn region_from_name() {
+        assert_eq!(
+            Cartridge::region_for_path(Path::new("R-Type (USA).pce")),
+            Region::Usa
+        );
+        assert_eq!(
+            Cartridge::region_for_path(Path::new("Bonk (U).pce")),
+            Region::Usa
+        );
+        assert_eq!(
+            Cartridge::region_for_path(Path::new("R-Type (Japan).pce")),
+            Region::Japan
+        );
+        assert_eq!(
+            Cartridge::region_for_path(Path::new("demo.pce")),
+            Region::Japan
+        );
     }
 
     #[test]

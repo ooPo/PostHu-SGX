@@ -8,11 +8,23 @@
 use crate::cart::{Cartridge, Model};
 use crate::cpu::{self, Cpu};
 use crate::frame::Frame;
+use crate::joypad::Joypad;
+use crate::vce::Vce;
+use crate::vdc::Vdc;
 
 /// Master clock cycles per scanline and scanlines per frame (NTSC).
 pub const MASTER_PER_LINE: u32 = 1365;
 pub const LINES_PER_FRAME: u32 = 263;
 pub const MASTER_PER_FRAME: u32 = MASTER_PER_LINE * LINES_PER_FRAME;
+
+/// Master cycles the CPU runs between a line's raster interrupt and the line
+/// being drawn: roughly the horizontal blanking period.
+const HBLANK_MASTER: u32 = 341;
+
+/// The scanlines shown in the output frame. With the usual VDC settings the
+/// active display starts on line 20 and is 240 lines tall.
+pub const FIRST_VISIBLE_LINE: u32 = 20;
+pub const VISIBLE_LINES: u32 = 240;
 
 /// Work RAM size: 8 KiB on PC Engine, 32 KiB on SuperGrafx.
 pub fn work_ram_size(model: Model) -> usize {
@@ -32,12 +44,52 @@ pub fn work_ram_size(model: Model) -> usize {
 pub struct Bus {
     pub cart: Cartridge,
     pub ram: Vec<u8>,
-    // Milestones 2-8 add: vdc[2], vce, vpc, psg, joypad, cd.
+    pub vdc: Vdc,
+    pub vce: Vce,
+    pub joypad: Joypad,
+    // Later milestones add: second VDC and VPC, PSG, CD-ROM.
+}
+
+/// Which device an I/O page offset selects.
+enum IoTarget {
+    Vdc(u8),
+    Vce(u8),
+    Joypad,
+    None,
 }
 
 impl Bus {
+    pub fn new(cart: Cartridge) -> Self {
+        let ram = vec![0; work_ram_size(cart.model())];
+        let joypad = Joypad::new(cart.region());
+        Self {
+            cart,
+            ram,
+            vdc: Vdc::new(),
+            vce: Vce::new(),
+            joypad,
+        }
+    }
+
     fn ram_index(&self, bank: u8, offset: u16) -> usize {
         (usize::from(bank - 0xF8) * 0x2000 + usize::from(offset)) % self.ram.len()
+    }
+
+    fn io_target(&self, offset: u16) -> IoTarget {
+        match offset {
+            0x0000..=0x03FF => match self.cart.model() {
+                Model::PcEngine => IoTarget::Vdc(offset as u8 & 3),
+                // SuperGrafx: VDC1 at $00-$07, VPC at $08-$0F, VDC2 at $10-$17.
+                // Only VDC1 is emulated so far.
+                Model::SuperGrafx => match offset & 0x1F {
+                    0x00..=0x07 => IoTarget::Vdc(offset as u8 & 3),
+                    _ => IoTarget::None,
+                },
+            },
+            0x0400..=0x07FF => IoTarget::Vce(offset as u8 & 7),
+            0x1000..=0x13FF => IoTarget::Joypad,
+            _ => IoTarget::None,
+        }
     }
 
     /// Reads without side effects, for debuggers and disassembly.
@@ -54,20 +106,36 @@ impl Bus {
 
 impl cpu::Bus for Bus {
     fn read(&mut self, addr: u32) -> u8 {
-        // I/O devices are not emulated yet and read as open bus.
-        self.peek(addr)
+        if addr >> 13 != 0xFF {
+            return self.peek(addr);
+        }
+        match self.io_target((addr & 0x1FFF) as u16) {
+            IoTarget::Vdc(port) => self.vdc.read(port),
+            IoTarget::Vce(reg) => self.vce.read(reg),
+            IoTarget::Joypad => self.joypad.read(),
+            IoTarget::None => 0xFF,
+        }
     }
 
     fn write(&mut self, addr: u32, value: u8) {
         let bank = (addr >> 13) as u8;
-        if let 0xF8..=0xFB = bank {
-            let i = self.ram_index(bank, (addr & 0x1FFF) as u16);
-            self.ram[i] = value;
+        match bank {
+            0xF8..=0xFB => {
+                let i = self.ram_index(bank, (addr & 0x1FFF) as u16);
+                self.ram[i] = value;
+            }
+            0xFF => match self.io_target((addr & 0x1FFF) as u16) {
+                IoTarget::Vdc(port) => self.vdc.write(port, value),
+                IoTarget::Vce(reg) => self.vce.write(reg, value),
+                IoTarget::Joypad => self.joypad.write(value),
+                IoTarget::None => {}
+            },
+            _ => {}
         }
     }
 
     fn irq_lines(&mut self) -> u8 {
-        0
+        if self.vdc.irq() { cpu::IRQ1 } else { 0 }
     }
 }
 
@@ -76,23 +144,30 @@ pub struct System {
     bus: Bus,
     frame: Frame,
     frame_count: u64,
-    /// Master cycles run past the end of the previous frame.
-    overshoot: u32,
+    /// Current scanline, and master cycles elapsed within it.
+    line: u32,
+    line_pos: u32,
+    line_drawn: bool,
+    line_buffer: Vec<u16>,
 }
 
 impl System {
     pub fn new(cart: Cartridge) -> Self {
-        let ram = vec![0; work_ram_size(cart.model())];
-        let mut bus = Bus { cart, ram };
+        let mut bus = Bus::new(cart);
         let mut cpu = Cpu::new();
         cpu.reset(&mut bus);
-        Self {
+        let mut system = Self {
             cpu,
             bus,
-            frame: Frame::new(256, 240),
+            frame: Frame::new(256, VISIBLE_LINES as usize),
             frame_count: 0,
-            overshoot: 0,
-        }
+            line: 0,
+            line_pos: 0,
+            line_drawn: false,
+            line_buffer: Vec::new(),
+        };
+        system.begin_frame();
+        system
     }
 
     pub fn model(&self) -> Model {
@@ -107,41 +182,91 @@ impl System {
         &self.bus
     }
 
+    /// Current scanline (0 = start of vertical sync).
+    pub fn line(&self) -> u32 {
+        self.line
+    }
+
+    /// Sets the pad state; see [`crate::joypad::buttons`].
+    pub fn set_buttons(&mut self, pressed: u8) {
+        self.bus.joypad.set_buttons(pressed);
+    }
+
     /// Reads a logical address through the current MPRs, without side effects.
     pub fn peek_logical(&self, addr: u16) -> u8 {
         self.bus.peek(self.cpu.physical(addr))
     }
 
-    /// Runs a single CPU instruction (or interrupt entry); returns master cycles.
-    pub fn step_instruction(&mut self) -> u32 {
-        self.cpu.step(&mut self.bus)
+    /// Runs one CPU instruction (or interrupt entry) and advances video
+    /// timing by the time it took. Returns true if a frame was completed.
+    pub fn step_instruction(&mut self) -> bool {
+        let cycles = self.cpu.step(&mut self.bus);
+        self.advance(cycles)
     }
 
-    /// Emulates one video frame.
+    /// Emulates until the current frame is complete.
     pub fn run_frame(&mut self) {
-        let mut elapsed = self.overshoot;
-        while elapsed < MASTER_PER_FRAME {
-            elapsed += self.cpu.step(&mut self.bus);
-        }
-        self.overshoot = elapsed - MASTER_PER_FRAME;
-        self.draw_test_pattern();
-        self.frame_count += 1;
+        while !self.step_instruction() {}
     }
 
-    /// Placeholder picture until the VDC exists: scrolling colour bars.
-    fn draw_test_pattern(&mut self) {
-        let shift = self.frame_count as usize;
-        let width = self.frame.width();
-        for (y, row) in self.frame.pixels_mut().chunks_exact_mut(width).enumerate() {
-            for (x, px) in row.iter_mut().enumerate() {
-                let bar = ((x + shift) / 32) % 8;
-                // Eight bars: the 3-bit RGB colours, darkened toward the bottom.
-                let level = 0xFF - (y as u32 * 0x80 / 240);
-                let r = if bar & 4 != 0 { level } else { 0 };
-                let g = if bar & 2 != 0 { level } else { 0 };
-                let b = if bar & 1 != 0 { level } else { 0 };
-                *px = (r << 16) | (g << 8) | b;
+    fn begin_frame(&mut self) {
+        self.bus.vdc.begin_frame();
+        let width = self.bus.vce.dot_clock().output_width();
+        self.frame.resize(width, VISIBLE_LINES as usize);
+        self.bus.vdc.begin_line(0);
+    }
+
+    /// Moves the beam forward by `master` cycles: each line's picture is drawn
+    /// once the horizontal blank has passed, and each new line starts by
+    /// updating the VDC's counters (which may raise interrupts).
+    fn advance(&mut self, master: u32) -> bool {
+        self.line_pos += master;
+        let mut frame_done = false;
+        loop {
+            if !self.line_drawn && self.line_pos >= HBLANK_MASTER {
+                self.line_drawn = true;
+                if (FIRST_VISIBLE_LINE..FIRST_VISIBLE_LINE + VISIBLE_LINES).contains(&self.line) {
+                    self.draw_line((self.line - FIRST_VISIBLE_LINE) as usize);
+                }
             }
+            if self.line_pos < MASTER_PER_LINE {
+                return frame_done;
+            }
+            self.line_pos -= MASTER_PER_LINE;
+            self.line_drawn = false;
+            self.line += 1;
+            if self.line == LINES_PER_FRAME {
+                self.line = 0;
+                self.frame_count += 1;
+                frame_done = true;
+                self.begin_frame();
+            } else {
+                self.bus.vdc.begin_line(self.line);
+            }
+        }
+    }
+
+    /// Draws one output row: the VDC's active display centred in the frame,
+    /// with the overscan colour around it.
+    fn draw_line(&mut self, row: usize) {
+        let width = self.frame.width();
+        let pixels = &mut self.frame.pixels_mut()[row * width..(row + 1) * width];
+        let vce = &self.bus.vce;
+        if !self.bus.vdc.in_display() {
+            pixels.fill(vce.overscan());
+            return;
+        }
+        self.bus.vdc.render_line(&mut self.line_buffer);
+        let active = self.line_buffer.len();
+        // Offset of the active area within the row; negative crops it.
+        let left = (width as isize - active as isize) / 2;
+        for (x, px) in pixels.iter_mut().enumerate() {
+            let src = x as isize - left;
+            *px = if (0..active as isize).contains(&src) {
+                vce.rgb(self.line_buffer[src as usize])
+            } else {
+                vce.overscan()
+            };
         }
     }
 
@@ -170,23 +295,30 @@ mod tests {
 
     #[test]
     fn pc_engine_ram_mirrors_across_f8_to_fb() {
-        let mut bus = Bus {
-            cart: cart(Model::PcEngine),
-            ram: vec![0; 0x2000],
-        };
+        let mut bus = Bus::new(cart(Model::PcEngine));
         cpu::Bus::write(&mut bus, (0xFB << 13) | 0x10, 0x77);
         assert_eq!(bus.peek((0xF8 << 13) | 0x10), 0x77);
 
-        let mut bus = Bus {
-            cart: cart(Model::SuperGrafx),
-            ram: vec![0; 0x8000],
-        };
+        let mut bus = Bus::new(cart(Model::SuperGrafx));
         cpu::Bus::write(&mut bus, (0xFB << 13) | 0x10, 0x77);
         assert_eq!(
             bus.peek((0xF8 << 13) | 0x10),
             0x00,
             "SuperGrafx banks are distinct"
         );
+    }
+
+    #[test]
+    fn vdc_is_mirrored_through_the_first_kilobyte() {
+        let mut bus = Bus::new(cart(Model::PcEngine));
+        // Select register 5 (CR) through a mirror and enable vblank interrupts.
+        cpu::Bus::write(&mut bus, 0x1F_E000 | 0x3FC, 5);
+        cpu::Bus::write(&mut bus, 0x1F_E000 | 0x002, 0x08);
+        bus.vdc.begin_frame();
+        for line in 0..LINES_PER_FRAME {
+            bus.vdc.begin_line(line);
+        }
+        assert_eq!(cpu::Bus::irq_lines(&mut bus), cpu::IRQ1);
     }
 
     #[test]
@@ -210,5 +342,13 @@ mod tests {
         assert_eq!(a.frame().hash(), b.frame().hash());
         assert_eq!(a.cpu().master_cycles(), b.cpu().master_cycles());
         assert_eq!(a.frame_count(), 5);
+    }
+
+    #[test]
+    fn a_frame_is_one_frame_of_cycles() {
+        let mut system = System::new(cart(Model::PcEngine));
+        system.run_frame();
+        let ran = system.cpu().master_cycles() as i64;
+        assert!((ran - i64::from(MASTER_PER_FRAME)).abs() < 100);
     }
 }

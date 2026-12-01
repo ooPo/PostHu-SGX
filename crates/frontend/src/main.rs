@@ -3,12 +3,16 @@
 //!   supergrafx <card image>
 //!
 //! Esc quits. Dropping a .pce/.sgx file on the window loads it.
+//!
+//! Pad: arrow keys, Z = II, X = I, Right Shift or Backspace = Select,
+//! Enter = Run.
 
 use sdl3::event::Event;
-use sdl3::keyboard::Keycode;
+use sdl3::keyboard::{KeyboardState, Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::video::WindowContext;
+use sgx_core::joypad::buttons;
 use sgx_core::{Cartridge, System};
 use std::path::Path;
 use std::process::ExitCode;
@@ -32,6 +36,25 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+const KEY_MAP: [(Scancode, u8); 9] = [
+    (Scancode::Up, buttons::UP),
+    (Scancode::Down, buttons::DOWN),
+    (Scancode::Left, buttons::LEFT),
+    (Scancode::Right, buttons::RIGHT),
+    (Scancode::X, buttons::I),
+    (Scancode::Z, buttons::II),
+    (Scancode::RShift, buttons::SELECT),
+    (Scancode::Backspace, buttons::SELECT),
+    (Scancode::Return, buttons::RUN),
+];
+
+fn pad_state(keys: &KeyboardState) -> u8 {
+    KEY_MAP
+        .iter()
+        .filter(|(key, _)| keys.is_scancode_pressed(*key))
+        .fold(0, |pressed, (_, button)| pressed | button)
 }
 
 fn load(path: &Path) -> Result<System, String> {
@@ -142,6 +165,7 @@ fn run(path: &Path) -> Result<(), String> {
             }
         }
 
+        system.set_buttons(pad_state(&events.keyboard_state()));
         system.run_frame();
 
         let (out_w, out_h) = canvas.output_size().map_err(|e| e.to_string())?;

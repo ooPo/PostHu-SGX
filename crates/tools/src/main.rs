@@ -4,8 +4,17 @@
 //!   sgxtool scan <dir>             load every image under a directory, summarise
 //!   sgxtool run <file> [frames]    run headless, print the final frame hash
 //!   sgxtool trace <file> [count]   print each CPU instruction as it executes
+//!   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
+//!                                  run headless and save the last frame; each
+//!                                  input holds buttons (e.g. `120:run`,
+//!                                  `300:down+i`) for 6 frames from that frame
+//!   sgxtool sheet <frames> <out.png> <file>...
+//!                                  run each image and tile the last frames
+
+mod png;
 
 use sgx_core::cpu::disassemble;
+use sgx_core::joypad::buttons;
 use sgx_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,7 +23,10 @@ const USAGE: &str = "usage:
   sgxtool info <file>...
   sgxtool scan <dir>
   sgxtool run <file> [frames]
-  sgxtool trace <file> [count]";
+  sgxtool trace <file> [count]
+  sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
+    buttons: i ii select run up down left right, joined with +
+  sgxtool sheet <frames> <out.png> <file>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +40,14 @@ fn main() -> ExitCode {
                 Err(_) => Err(format!("count must be a number, got {:?}", args[2])),
             }
         }
+        Some("shot") if args.len() >= 4 => match args[2].parse::<u64>() {
+            Ok(frames) => shot(Path::new(&args[1]), frames, Path::new(&args[3]), &args[4..]),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
+        Some("sheet") if args.len() >= 4 => match args[1].parse::<u64>() {
+            Ok(frames) => sheet(frames, Path::new(&args[2]), &args[3..]),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[1])),
+        },
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -175,4 +195,94 @@ fn trace(path: &Path, count: u64) -> Result<(), String> {
         system.step_instruction();
     }
     Ok(())
+}
+
+/// Frames each scripted input is held for.
+const PRESS_FRAMES: u64 = 6;
+
+fn parse_input(spec: &str) -> Result<(u64, u8), String> {
+    let (frame, keys) = spec
+        .split_once(':')
+        .ok_or_else(|| format!("bad input {spec:?}"))?;
+    let frame = frame
+        .parse()
+        .map_err(|_| format!("bad frame in {spec:?}"))?;
+    let mut mask = 0;
+    for key in keys.split('+') {
+        mask |= match key.to_ascii_lowercase().as_str() {
+            "i" => buttons::I,
+            "ii" => buttons::II,
+            "select" => buttons::SELECT,
+            "run" => buttons::RUN,
+            "up" => buttons::UP,
+            "down" => buttons::DOWN,
+            "left" => buttons::LEFT,
+            "right" => buttons::RIGHT,
+            other => return Err(format!("unknown button {other:?}")),
+        };
+    }
+    Ok((frame, mask))
+}
+
+fn shot(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
+    let inputs: Vec<(u64, u8)> = inputs
+        .iter()
+        .map(|s| parse_input(s))
+        .collect::<Result<_, _>>()?;
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = System::new(cart);
+    for n in 0..frames {
+        let pressed = inputs
+            .iter()
+            .filter(|(start, _)| (*start..start + PRESS_FRAMES).contains(&n))
+            .fold(0, |m, (_, b)| m | b);
+        system.set_buttons(pressed);
+        system.run_frame();
+    }
+    let f = system.frame();
+    std::fs::write(out, png::encode(f.width(), f.height(), f.pixels()))
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "{}x{} frame {} -> {}",
+        f.width(),
+        f.height(),
+        system.frame_count(),
+        out.display()
+    );
+    Ok(())
+}
+
+/// Contact sheet: each image's last frame, scaled to 256x240, four per row.
+fn sheet(frames: u64, out: &Path, paths: &[String]) -> Result<(), String> {
+    const CELL_W: usize = 256;
+    const CELL_H: usize = 240;
+    const COLUMNS: usize = 4;
+    let rows = paths.len().div_ceil(COLUMNS);
+    let width = CELL_W * COLUMNS.min(paths.len());
+    let mut pixels = vec![0x202020u32; width * CELL_H * rows];
+
+    for (i, p) in paths.iter().enumerate() {
+        let path = Path::new(p);
+        let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut system = System::new(cart);
+        for _ in 0..frames {
+            system.run_frame();
+        }
+        let f = system.frame();
+        let (ox, oy) = ((i % COLUMNS) * CELL_W, (i / COLUMNS) * CELL_H);
+        for y in 0..CELL_H {
+            for x in 0..CELL_W {
+                let src =
+                    f.pixels()[(y * f.height() / CELL_H) * f.width() + x * f.width() / CELL_W];
+                pixels[(oy + y) * width + ox + x] = src;
+            }
+        }
+        println!(
+            "{:>2}: {}",
+            i + 1,
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
+    std::fs::write(out, png::encode(width, CELL_H * rows, &pixels))
+        .map_err(|e| format!("{}: {e}", out.display()))
 }

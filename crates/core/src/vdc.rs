@@ -1,0 +1,621 @@
+//! HuC6270 video display controller.
+//!
+//! The VDC owns 64 KiB of VRAM (32K 16-bit words), draws one background layer
+//! from a tile map and up to 64 sprites, and raises interrupts for vertical
+//! blank, a programmable raster line, sprite events and DMA completion.
+//!
+//! It outputs 9-bit palette indices (0-255 background, 256-511 sprites); the
+//! VCE turns those into colours.
+//!
+//! Timing is modelled per scanline: [`Vdc::begin_frame`] latches the vertical
+//! display window, [`Vdc::begin_line`] advances counters and raises interrupts,
+//! and [`Vdc::render_line`] draws the line using the registers at that moment.
+
+/// Status register bits.
+pub mod status {
+    /// Sprite 0 collided with another sprite.
+    pub const CR: u8 = 0x01;
+    /// Too many sprites on a line.
+    pub const OR: u8 = 0x02;
+    /// Raster counter matched RCR.
+    pub const RR: u8 = 0x04;
+    /// SATB DMA finished.
+    pub const DS: u8 = 0x08;
+    /// VRAM-to-VRAM DMA finished.
+    pub const DV: u8 = 0x10;
+    /// Vertical blank started.
+    pub const VD: u8 = 0x20;
+}
+
+// Register numbers (selected by writing the address register at port 0).
+const MAWR: usize = 0x00;
+const MARR: usize = 0x01;
+const VWR: usize = 0x02;
+const CR: usize = 0x05;
+const RCR: usize = 0x06;
+const BXR: usize = 0x07;
+const BYR: usize = 0x08;
+const MWR: usize = 0x09;
+const HDR: usize = 0x0B;
+const VPR: usize = 0x0C;
+const VDW: usize = 0x0D;
+const DCR: usize = 0x0F;
+const SOUR: usize = 0x10;
+const DESR: usize = 0x11;
+const LENR: usize = 0x12;
+const SATB: usize = 0x13;
+
+// Control register (CR) bits.
+const CR_COLLISION_IRQ: u16 = 0x0001;
+const CR_OVERFLOW_IRQ: u16 = 0x0002;
+const CR_RASTER_IRQ: u16 = 0x0004;
+const CR_VBLANK_IRQ: u16 = 0x0008;
+const CR_SPRITES: u16 = 0x0040;
+const CR_BACKGROUND: u16 = 0x0080;
+
+// DMA control register (DCR) bits.
+const DCR_SATB_IRQ: u16 = 0x0001;
+const DCR_VRAM_IRQ: u16 = 0x0002;
+const DCR_SRC_DEC: u16 = 0x0004;
+const DCR_DST_DEC: u16 = 0x0008;
+const DCR_SATB_AUTO: u16 = 0x0010;
+
+/// Words of VRAM fitted to the PC Engine. The VDC can address 64K words;
+/// the upper half is absent (writes are ignored, reads return 0).
+const VRAM_WORDS: usize = 0x8000;
+/// Sprites per line, counted in 16-pixel-wide cells.
+const SPRITE_CELLS_PER_LINE: u32 = 16;
+/// The raster counter reads 64 on the first displayed line; sprite Y uses the same origin.
+const RASTER_FIRST_LINE: u16 = 64;
+/// Sprite X coordinate of the left edge of the display.
+const SPRITE_X_ORIGIN: i32 = 32;
+/// Lines per frame; the vertical window is clamped to fit.
+const LINES_PER_FRAME: u32 = 263;
+
+pub struct Vdc {
+    vram: Vec<u16>,
+    /// Sprite attribute table: 64 sprites × 4 words, filled by SATB DMA.
+    sat: [u16; 256],
+    regs: [u16; 0x20],
+    /// Address register: selects which register ports 2/3 access.
+    ar: usize,
+    status: u8,
+    irq: bool,
+    /// Prefetched word for VRAM reads through VRR.
+    read_buffer: u16,
+    satb_pending: bool,
+
+    // Per-frame and per-line state.
+    display_start: u32,
+    display_end: u32,
+    raster: u16,
+    /// Background row being drawn (before wrapping to the map height).
+    bg_y: u16,
+    in_display: bool,
+
+    // Scratch buffers for one line.
+    sprite_line: Vec<SpritePixel>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SpritePixel {
+    /// 0 = transparent, else 256 + palette * 16 + colour.
+    index: u16,
+    in_front: bool,
+    /// Pixel belongs to sprite 0 (for collision detection).
+    sprite_zero: bool,
+}
+
+impl Default for Vdc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Vdc {
+    pub fn new() -> Self {
+        Self {
+            vram: vec![0; VRAM_WORDS],
+            sat: [0; 256],
+            regs: [0; 0x20],
+            ar: 0,
+            status: 0,
+            irq: false,
+            read_buffer: 0,
+            satb_pending: false,
+            display_start: 0,
+            display_end: 0,
+            raster: 0,
+            bg_y: 0,
+            in_display: false,
+            sprite_line: Vec::new(),
+        }
+    }
+
+    /// The VDC's interrupt output (IRQ1).
+    pub fn irq(&self) -> bool {
+        self.irq
+    }
+
+    fn vram_read(&self, addr: u16) -> u16 {
+        self.vram.get(usize::from(addr)).copied().unwrap_or(0)
+    }
+
+    fn vram_write(&mut self, addr: u16, value: u16) {
+        if let Some(word) = self.vram.get_mut(usize::from(addr)) {
+            *word = value;
+        }
+    }
+
+    fn increment(&self) -> u16 {
+        [1, 32, 64, 128][usize::from((self.regs[CR] >> 11) & 3)]
+    }
+
+    fn raise(&mut self, flag: u8, enabled: bool) {
+        self.status |= flag;
+        if enabled {
+            self.irq = true;
+        }
+    }
+
+    // --- CPU interface ----------------------------------------------------------
+
+    /// Reads port 0-3 (the VDC decodes two address lines).
+    pub fn read(&mut self, port: u8) -> u8 {
+        match port & 3 {
+            0 => {
+                // Reading status acknowledges the interrupt.
+                let value = self.status;
+                self.status = 0;
+                self.irq = false;
+                value
+            }
+            1 => 0,
+            2 => self.read_buffer as u8,
+            _ => {
+                let value = (self.read_buffer >> 8) as u8;
+                if self.ar == VWR {
+                    self.regs[MARR] = self.regs[MARR].wrapping_add(self.increment());
+                    self.read_buffer = self.vram_read(self.regs[MARR]);
+                }
+                value
+            }
+        }
+    }
+
+    pub fn write(&mut self, port: u8, value: u8) {
+        match port & 3 {
+            0 => self.ar = usize::from(value & 0x1F),
+            1 => {}
+            2 => self.write_register(false, value),
+            _ => self.write_register(true, value),
+        }
+    }
+
+    /// Writes the low or high byte of the selected register.
+    fn write_register(&mut self, high: bool, value: u8) {
+        let reg = self.ar;
+        let old = self.regs[reg];
+        let new = if high {
+            (old & 0x00FF) | (u16::from(value) << 8)
+        } else {
+            (old & 0xFF00) | u16::from(value)
+        };
+        self.regs[reg] = new;
+
+        match reg {
+            VWR if high => {
+                let addr = self.regs[MAWR];
+                self.vram_write(addr, new);
+                self.regs[MAWR] = addr.wrapping_add(self.increment());
+            }
+            MARR => self.read_buffer = self.vram_read(new),
+            // Rewriting the vertical scroll restarts the background row count.
+            BYR => self.bg_y = new,
+            LENR if high => self.vram_dma(),
+            SATB => self.satb_pending = true,
+            _ => {}
+        }
+    }
+
+    /// VRAM-to-VRAM DMA, triggered by writing the high byte of LENR.
+    /// Runs instantly; real hardware takes some time during blanking.
+    fn vram_dma(&mut self) {
+        let dcr = self.regs[DCR];
+        let step = |dec: bool| if dec { 0xFFFFu16 } else { 1 };
+        let (src_step, dst_step) = (step(dcr & DCR_SRC_DEC != 0), step(dcr & DCR_DST_DEC != 0));
+        let count = u32::from(self.regs[LENR]) + 1;
+        for _ in 0..count {
+            let word = self.vram_read(self.regs[SOUR]);
+            self.vram_write(self.regs[DESR], word);
+            self.regs[SOUR] = self.regs[SOUR].wrapping_add(src_step);
+            self.regs[DESR] = self.regs[DESR].wrapping_add(dst_step);
+        }
+        self.regs[LENR] = 0xFFFF;
+        self.raise(status::DV, dcr & DCR_VRAM_IRQ != 0);
+    }
+
+    fn satb_dma(&mut self) {
+        let base = self.regs[SATB];
+        for i in 0..self.sat.len() {
+            self.sat[i] = self.vram_read(base.wrapping_add(i as u16));
+        }
+        self.raise(status::DS, self.regs[DCR] & DCR_SATB_IRQ != 0);
+    }
+
+    // --- timing -----------------------------------------------------------------
+
+    /// Latches the vertical display window at the start of a frame (line 0 is
+    /// the start of vertical sync).
+    pub fn begin_frame(&mut self) {
+        let vsw = u32::from(self.regs[VPR] & 0x1F);
+        let vds = u32::from(self.regs[VPR] >> 8);
+        let vdw = u32::from(self.regs[VDW] & 0x1FF);
+        // Sync lasts VSW+1 lines and the start delay VDS+2 lines.
+        let start = (vsw + 1 + vds + 2).min(LINES_PER_FRAME - 2);
+        self.display_start = start;
+        self.display_end = (start + vdw + 1).min(LINES_PER_FRAME - 1);
+    }
+
+    /// Advances to `line`: updates the raster and scroll counters and raises
+    /// the raster and vertical-blank interrupts.
+    pub fn begin_line(&mut self, line: u32) {
+        if line == self.display_start {
+            self.in_display = true;
+            self.raster = RASTER_FIRST_LINE;
+            self.bg_y = self.regs[BYR];
+        } else {
+            self.raster = (self.raster + 1) & 0x3FF;
+            self.bg_y = self.bg_y.wrapping_add(1);
+        }
+
+        if line == self.display_end {
+            self.in_display = false;
+            self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
+            if self.satb_pending || self.regs[DCR] & DCR_SATB_AUTO != 0 {
+                self.satb_pending = false;
+                self.satb_dma();
+            }
+        }
+
+        if self.raster == self.regs[RCR] & 0x3FF {
+            self.raise(status::RR, self.regs[CR] & CR_RASTER_IRQ != 0);
+        }
+    }
+
+    /// Whether the current line is inside the vertical display window.
+    pub fn in_display(&self) -> bool {
+        self.in_display
+    }
+
+    /// Width of the active display in pixels.
+    pub fn display_width(&self) -> usize {
+        (usize::from(self.regs[HDR] & 0x7F) + 1) * 8
+    }
+
+    // --- rendering --------------------------------------------------------------
+
+    /// Draws the current line as palette indices, `display_width()` pixels.
+    pub fn render_line(&mut self, out: &mut Vec<u16>) {
+        let width = self.display_width();
+        out.clear();
+        out.resize(width, 0);
+
+        if self.regs[CR] & CR_BACKGROUND != 0 {
+            self.render_background(out);
+        }
+        if self.regs[CR] & CR_SPRITES != 0 {
+            self.render_sprites(width);
+            for (px, sp) in out.iter_mut().zip(&self.sprite_line) {
+                let bg_transparent = *px & 0x0F == 0;
+                if sp.index != 0 && (sp.in_front || bg_transparent) {
+                    *px = sp.index;
+                }
+            }
+        }
+        // Background colour 0 of every palette shows the backdrop, entry 0.
+        for px in out.iter_mut() {
+            if *px & 0x0F == 0 && *px < 0x100 {
+                *px = 0;
+            }
+        }
+    }
+
+    fn render_background(&self, out: &mut [u16]) {
+        let mwr = self.regs[MWR];
+        let map_w: u16 = [32, 64, 128, 128][usize::from((mwr >> 4) & 3)];
+        let map_h: u16 = if mwr & 0x40 != 0 { 64 } else { 32 };
+        let y = self.bg_y % (map_h * 8);
+        let (row, fine_y) = (y / 8, y % 8);
+        let mut x = self.regs[BXR] % (map_w * 8);
+
+        for px in out.iter_mut() {
+            let entry = self.vram_read(row * map_w + x / 8);
+            let tile = (entry & 0x0FFF) * 16 + fine_y;
+            let (p01, p23) = (self.vram_read(tile), self.vram_read(tile + 8));
+            let bit = 7 - (x % 8);
+            let colour = ((p01 >> bit) & 1)
+                | (((p01 >> (bit + 8)) & 1) << 1)
+                | (((p23 >> bit) & 1) << 2)
+                | (((p23 >> (bit + 8)) & 1) << 3);
+            *px = ((entry >> 12) << 4) | colour;
+            x = (x + 1) % (map_w * 8);
+        }
+    }
+
+    fn render_sprites(&mut self, width: usize) {
+        self.sprite_line.clear();
+        self.sprite_line.resize(width, SpritePixel::default());
+        let mut cells = 0;
+
+        for n in 0..64 {
+            let entry = &self.sat[n * 4..n * 4 + 4];
+            let attr = entry[3];
+            let height: u16 = [16, 32, 64, 64][usize::from((attr >> 12) & 3)];
+            let top = entry[0] & 0x3FF;
+            let row = self.raster.wrapping_sub(top) & 0x3FF;
+            if row >= height {
+                continue;
+            }
+            let cells_wide: u16 = if attr & 0x0100 != 0 { 2 } else { 1 };
+            cells += u32::from(cells_wide);
+            if cells > SPRITE_CELLS_PER_LINE {
+                self.raise(status::OR, self.regs[CR] & CR_OVERFLOW_IRQ != 0);
+                break;
+            }
+
+            let flip_x = attr & 0x0800 != 0;
+            let flip_y = attr & 0x8000 != 0;
+            let row = if flip_y { height - 1 - row } else { row };
+            // Wider/taller sprites ignore the low pattern bits they replace.
+            let mut pattern = (entry[2] >> 1) & 0x3FF;
+            if cells_wide == 2 {
+                pattern &= !1;
+            }
+            pattern &= match height {
+                16 => !0,
+                32 => !2,
+                _ => !6,
+            };
+            let palette = 0x100 | ((attr & 0x0F) << 4);
+            let in_front = attr & 0x0080 != 0;
+            let left = i32::from(entry[1] & 0x3FF) - SPRITE_X_ORIGIN;
+
+            for cell in 0..cells_wide {
+                let cell_x = if flip_x { cells_wide - 1 - cell } else { cell };
+                let addr = (pattern + cell_x + (row / 16) * 2) * 64 + row % 16;
+                let planes = [0, 16, 32, 48].map(|p| self.vram_read(addr + p));
+                for px in 0..16u16 {
+                    let x = left + i32::from(cell * 16 + px);
+                    let Ok(x) = usize::try_from(x) else { continue };
+                    if x >= width {
+                        break;
+                    }
+                    let bit = if flip_x { px } else { 15 - px };
+                    let colour = planes
+                        .iter()
+                        .enumerate()
+                        .fold(0, |c, (i, plane)| c | (((plane >> bit) & 1) << i));
+                    if colour == 0 {
+                        continue;
+                    }
+                    let slot = &mut self.sprite_line[x];
+                    if slot.index != 0 {
+                        // A lower-numbered sprite already owns this pixel.
+                        if slot.sprite_zero {
+                            self.status |= status::CR;
+                            if self.regs[CR] & CR_COLLISION_IRQ != 0 {
+                                self.irq = true;
+                            }
+                        }
+                        continue;
+                    }
+                    *slot = SpritePixel {
+                        index: palette | colour,
+                        in_front,
+                        sprite_zero: n == 0,
+                    };
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set_reg(vdc: &mut Vdc, reg: u8, value: u16) {
+        vdc.write(0, reg);
+        vdc.write(2, value as u8);
+        vdc.write(3, (value >> 8) as u8);
+    }
+
+    fn write_vram(vdc: &mut Vdc, addr: u16, words: &[u16]) {
+        set_reg(vdc, MAWR as u8, addr);
+        vdc.write(0, VWR as u8);
+        for &w in words {
+            vdc.write(2, w as u8);
+            vdc.write(3, (w >> 8) as u8);
+        }
+    }
+
+    /// A VDC with a 256-wide display, background and sprites on, first line ready.
+    fn display() -> Vdc {
+        let mut vdc = Vdc::new();
+        set_reg(&mut vdc, HDR as u8, 0x001F);
+        set_reg(&mut vdc, VPR as u8, 0x0F02);
+        set_reg(&mut vdc, VDW as u8, 0x00EF);
+        set_reg(&mut vdc, CR as u8, CR_BACKGROUND | CR_SPRITES);
+        vdc
+    }
+
+    fn start_display(vdc: &mut Vdc) {
+        vdc.begin_frame();
+        for line in 0..=vdc.display_start {
+            vdc.begin_line(line);
+        }
+    }
+
+    #[test]
+    fn vram_write_and_read_with_increment() {
+        let mut vdc = Vdc::new();
+        set_reg(&mut vdc, CR as u8, 1 << 11); // increment 32
+        write_vram(&mut vdc, 0x100, &[0x1234, 0x5678]);
+        assert_eq!(vdc.vram[0x100], 0x1234);
+        assert_eq!(vdc.vram[0x120], 0x5678);
+
+        set_reg(&mut vdc, MARR as u8, 0x100);
+        vdc.write(0, VWR as u8);
+        assert_eq!((vdc.read(2), vdc.read(3)), (0x34, 0x12));
+        assert_eq!((vdc.read(2), vdc.read(3)), (0x78, 0x56));
+    }
+
+    #[test]
+    fn upper_vram_is_absent() {
+        let mut vdc = Vdc::new();
+        write_vram(&mut vdc, 0x8000, &[0xFFFF]);
+        assert_eq!(vdc.vram_read(0x8000), 0);
+    }
+
+    #[test]
+    fn display_window_from_registers() {
+        let mut vdc = display();
+        vdc.begin_frame();
+        assert_eq!(vdc.display_start, 20);
+        assert_eq!(vdc.display_end, 260);
+        assert_eq!(vdc.display_width(), 256);
+    }
+
+    #[test]
+    fn vblank_interrupt_and_status_read_acknowledges() {
+        let mut vdc = display();
+        set_reg(&mut vdc, CR as u8, CR_VBLANK_IRQ);
+        vdc.begin_frame();
+        for line in 0..vdc.display_end {
+            vdc.begin_line(line);
+            assert!(!vdc.irq());
+        }
+        vdc.begin_line(vdc.display_end);
+        assert!(vdc.irq());
+        assert_eq!(vdc.read(0) & status::VD, status::VD);
+        assert!(!vdc.irq());
+        assert_eq!(vdc.read(0), 0);
+    }
+
+    #[test]
+    fn raster_interrupt_on_matching_line() {
+        let mut vdc = display();
+        set_reg(&mut vdc, CR as u8, CR_RASTER_IRQ);
+        set_reg(&mut vdc, RCR as u8, 64 + 10);
+        vdc.begin_frame();
+        let start = vdc.display_start;
+        for line in 0..start + 10 {
+            vdc.begin_line(line);
+            assert!(!vdc.irq(), "line {line}");
+        }
+        vdc.begin_line(start + 10);
+        assert!(vdc.irq());
+        assert_eq!(vdc.read(0), status::RR);
+    }
+
+    #[test]
+    fn background_tile_and_scroll() {
+        let mut vdc = display();
+        // Tile 0x100: every pixel colour 5 (planes 0 and 2 set).
+        let tile = 0x100u16;
+        write_vram(&mut vdc, tile * 16, &[0x00FF; 16]);
+        // Map entry (1,0) uses tile 0x100 with palette 3.
+        write_vram(&mut vdc, 1, &[(3 << 12) | tile]);
+        start_display(&mut vdc);
+
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_eq!(line[7], 0, "map entry 0 is tile 0, all transparent");
+        assert_eq!(line[8], 0x35);
+        assert_eq!(line[15], 0x35);
+        assert_eq!(line[16], 0);
+
+        set_reg(&mut vdc, BXR as u8, 8);
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x35);
+    }
+
+    #[test]
+    fn byr_write_restarts_row_count() {
+        let mut vdc = display();
+        start_display(&mut vdc);
+        set_reg(&mut vdc, BYR as u8, 100);
+        vdc.begin_line(vdc.display_start + 1);
+        assert_eq!(vdc.bg_y, 101, "the line after a BYR write shows BYR + 1");
+    }
+
+    fn put_sprite(vdc: &mut Vdc, n: usize, y: u16, x: u16, pattern: u16, attr: u16) {
+        vdc.sat[n * 4..n * 4 + 4].copy_from_slice(&[y, x, pattern << 1, attr]);
+    }
+
+    #[test]
+    fn sprite_draws_and_respects_priority() {
+        let mut vdc = display();
+        // Pattern 0x100 (VRAM $4000): plane 0 all set -> colour 1 everywhere.
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 16]);
+        // Tile 0x100 is opaque (colour 1), tile 0x180 is empty. Map row 0:
+        // opaque at columns 0 and 2 (x 0-7 and 16-23), empty elsewhere.
+        write_vram(&mut vdc, 0x100 * 16, &[0x00FF; 8]);
+        let mut row = [0x0180u16; 32];
+        row[0] = 0x0100;
+        row[2] = 0x0100;
+        write_vram(&mut vdc, 0, &row);
+        // Sprite 0: x 0-15, behind the background, palette 2.
+        // Sprite 1: x 8-23, in front, palette 3.
+        put_sprite(&mut vdc, 0, 64, 32, 0x100, 0x0002);
+        put_sprite(&mut vdc, 1, 64, 40, 0x100, 0x0083);
+        start_display(&mut vdc);
+
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x001, "background wins over a behind sprite");
+        assert_eq!(
+            line[10], 0x121,
+            "lower sprite number wins where sprites overlap"
+        );
+        assert_eq!(line[18], 0x131, "front sprite wins over background");
+        assert_eq!(line[30], 0x000, "backdrop where nothing is drawn");
+        assert_eq!(vdc.status & status::CR, status::CR, "sprite 0 collided");
+    }
+
+    #[test]
+    fn sprite_line_limit() {
+        let mut vdc = display();
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 16]);
+        for n in 0..17 {
+            put_sprite(&mut vdc, n, 64, 32 + 16 * n as u16, 0x100, 0);
+        }
+        start_display(&mut vdc);
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_ne!(line[255], 0, "16th sprite drawn");
+        assert_eq!(vdc.status & status::OR, status::OR);
+    }
+
+    #[test]
+    fn vram_dma_and_satb_dma() {
+        let mut vdc = display();
+        write_vram(&mut vdc, 0x1000, &[1, 2, 3]);
+        set_reg(&mut vdc, DCR as u8, DCR_VRAM_IRQ);
+        set_reg(&mut vdc, SOUR as u8, 0x1000);
+        set_reg(&mut vdc, DESR as u8, 0x2000);
+        set_reg(&mut vdc, LENR as u8, 2);
+        assert_eq!(&vdc.vram[0x2000..0x2003], &[1, 2, 3]);
+        assert!(vdc.irq());
+        assert_eq!(vdc.read(0), status::DV);
+
+        set_reg(&mut vdc, SATB as u8, 0x1000);
+        vdc.begin_frame();
+        for line in 0..=vdc.display_end {
+            vdc.begin_line(line);
+        }
+        assert_eq!(&vdc.sat[0..3], &[1, 2, 3]);
+        assert_eq!(vdc.status & status::DS, status::DS);
+    }
+}

@@ -8,8 +8,11 @@
 pub mod cart;
 pub mod cpu;
 pub mod frame;
+pub mod joypad;
 pub mod system;
+pub mod vce;
+pub mod vdc;
 
-pub use cart::{Cartridge, Model};
+pub use cart::{Cartridge, Model, Region};
 pub use frame::Frame;
 pub use system::System;

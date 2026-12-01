@@ -20,9 +20,10 @@
    speed switch, block transfers, `T` flag, `ST0/1/2`. Disassembler and trace
    log. Validate against the 65C02 single-step tests plus our own tests for the
    HuC6280-only instructions. Open questions: `docs/NOTES.md`.
-2. **Video (PC Engine).** One HuC6270 VDC + HuC6260 VCE, scanline renderer,
+2. **Video (PC Engine)** ✅ One HuC6270 VDC + HuC6260 VCE, scanline renderer,
    vblank/RCR interrupts, VRAM–VRAM and SATB DMA. Targets: 240p Test Suite,
-   Color test, simple games boot.
+   Color test, simple games boot. Also added: a basic joypad, region
+   selection, `sgxtool shot`/`sheet`. Approximations: `docs/NOTES.md`.
 3. **Timing and input.** Cycle-counted CPU, VDC timing per scanline, joypad
    and multitap. Target: PadTest.
 4. **Audio.** PSG (6 wavetable channels, noise, LFO), resampling to SDL3
