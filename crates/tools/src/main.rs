@@ -11,12 +11,19 @@
 //!                                  input holds buttons (e.g. `120:run`,
 //!                                  `300:down+i`) for 6 frames from that frame
 //!   sgxtool vdc <file> <frames>    dump VDC registers after some frames
+//!   sgxtool dis <file> <addr> [count] [frames]
+//!                                  disassemble at a logical address (hex)
+//!                                  with the MPRs as they are after some frames
+//!   sgxtool sweep <dir> <out-dir> [frames]
+//!                                  run every image, report compatibility
 //!   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]
 //!                                  record audio and print level statistics
 //!   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
 //!                                  run each image and tile the last frames
 
 mod png;
+mod sheet;
+mod sweep;
 
 use sgx_core::cpu::disassemble;
 use sgx_core::joypad::buttons;
@@ -25,11 +32,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// Builds a system, applying options from the environment:
-/// `SGX_MULTITAP=0` detaches the multitap.
+/// `SGX_MULTITAP=1` attaches the multitap.
 fn new_system(cart: Cartridge) -> System {
     let mut system = System::new(cart);
-    if std::env::var("SGX_MULTITAP").is_ok_and(|v| v == "0") {
-        system.set_multitap(false);
+    if std::env::var("SGX_MULTITAP").is_ok_and(|v| v == "1") {
+        system.set_multitap(true);
     }
     system
 }
@@ -43,6 +50,8 @@ const USAGE: &str = "usage:
     buttons: i ii select run up down left right, joined with +
   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
   sgxtool vdc <file> <frames>
+  sgxtool dis <file> <hex-addr> [count] [frames]
+  sgxtool sweep <dir> <out-dir> [frames]
   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
 fn main() -> ExitCode {
@@ -88,6 +97,23 @@ fn main() -> ExitCode {
             Ok(frames) => wav(Path::new(&args[1]), frames, Path::new(&args[3]), &args[4..]),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
         },
+        Some("sweep") if (3..=4).contains(&args.len()) => {
+            match args.get(3).map(|n| n.parse::<u64>()).transpose() {
+                Ok(n) => sweep::sweep(Path::new(&args[1]), Path::new(&args[2]), n.unwrap_or(1800)),
+                Err(_) => Err(format!("frame count must be a number, got {:?}", args[3])),
+            }
+        }
+        Some("dis") if (3..=5).contains(&args.len()) => {
+            let addr = u16::from_str_radix(args[2].trim_start_matches('$'), 16);
+            let count = args.get(3).map(|n| n.parse::<u64>()).transpose();
+            let frames = args.get(4).map(|n| n.parse::<u64>()).transpose();
+            match (addr, count, frames) {
+                (Ok(a), Ok(c), Ok(f)) => {
+                    dis(Path::new(&args[1]), a, c.unwrap_or(32), f.unwrap_or(0))
+                }
+                _ => Err(USAGE.to_string()),
+            }
+        }
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -101,11 +127,17 @@ fn main() -> ExitCode {
 
 fn describe(cart: &Cartridge) -> String {
     format!(
-        "{:<10}  {:>5} KiB  {:>3} banks  crc32 {:08x}{}",
+        "{:<10}  {:<5}  {:>5} KiB  {:>3} banks  crc32 {:08x}{}{}",
         cart.model().to_string(),
+        format!("{:?}", cart.region()),
         cart.rom().len() / 1024,
         cart.bank_count(),
         cart.crc32(),
+        match cart.hardware() {
+            sgx_core::cart::Hardware::None => "",
+            sgx_core::cart::Hardware::StreetFighter2 { .. } => "  (Street Fighter II mapper)",
+            sgx_core::cart::Hardware::Populous { .. } => "  (Populous card RAM)",
+        },
         if cart.had_copier_header() {
             "  (copier header stripped)"
         } else {
@@ -313,13 +345,7 @@ fn sheet(frames: u64, out: &Path, args: &[String]) -> Result<(), String> {
     let (inputs, paths): (Vec<String>, Vec<String>) =
         args.iter().cloned().partition(|a| parse_input(a).is_ok());
     let inputs = parse_inputs(&inputs)?;
-    const CELL_W: usize = 256;
-    const CELL_H: usize = 240;
-    const COLUMNS: usize = 4;
-    let rows = paths.len().div_ceil(COLUMNS);
-    let width = CELL_W * COLUMNS.min(paths.len());
-    let mut pixels = vec![0x202020u32; width * CELL_H * rows];
-
+    let mut finals = Vec::new();
     for (i, p) in paths.iter().enumerate() {
         let path = Path::new(p);
         let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -328,22 +354,15 @@ fn sheet(frames: u64, out: &Path, args: &[String]) -> Result<(), String> {
             system.set_pad(0, held(&inputs, n));
             system.run_frame();
         }
-        let f = system.frame();
-        let (ox, oy) = ((i % COLUMNS) * CELL_W, (i / COLUMNS) * CELL_H);
-        for y in 0..CELL_H {
-            for x in 0..CELL_W {
-                let src =
-                    f.pixels()[(y * f.height() / CELL_H) * f.width() + x * f.width() / CELL_W];
-                pixels[(oy + y) * width + ox + x] = src;
-            }
-        }
+        finals.push(system.frame().clone());
         println!(
             "{:>2}: {}",
             i + 1,
             path.file_name().unwrap_or_default().to_string_lossy()
         );
     }
-    std::fs::write(out, png::encode(width, CELL_H * rows, &pixels))
+    let (width, height, pixels) = sheet::tile(&finals.iter().collect::<Vec<_>>());
+    std::fs::write(out, png::encode(width, height, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))
 }
 
@@ -456,5 +475,20 @@ fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), St
         clipped,
         per_second.join(" ")
     );
+    Ok(())
+}
+
+fn dis(path: &Path, mut addr: u16, count: u64, frames: u64) -> Result<(), String> {
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = new_system(cart);
+    for _ in 0..frames {
+        system.run_frame();
+    }
+    for _ in 0..count {
+        let insn = disassemble(addr, |a| system.peek_logical(a));
+        let bytes: Vec<String> = insn.bytes.iter().map(|b| format!("{b:02X}")).collect();
+        println!("{:04X}  {:<20} {}", insn.addr, bytes.join(" "), insn.text);
+        addr = addr.wrapping_add(insn.bytes.len() as u16);
+    }
     Ok(())
 }

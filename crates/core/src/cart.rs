@@ -72,7 +72,27 @@ pub struct Cartridge {
     had_copier_header: bool,
     /// ROM offset for each of the 128 card banks ($00-$7F).
     bank_map: [usize; 128],
+    hardware: Hardware,
 }
+
+/// Extra hardware on a few cards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hardware {
+    /// ROM only.
+    None,
+    /// Street Fighter II': 2.5 MiB. Banks $00-$3F are the first 512 KiB;
+    /// writing to $1FF0-$1FF3 of bank $00 selects which of the four
+    /// following 512 KiB pages appears at $40-$7F.
+    StreetFighter2 { page: u8 },
+    /// Populous: 32 KiB of RAM at banks $40-$43.
+    Populous { ram: Vec<u8> },
+}
+
+/// Size of a Street Fighter II' card.
+const SF2_SIZE: usize = 0x28_0000;
+/// CRC-32s of Populous dumps, which need the on-card RAM.
+const POPULOUS_CRCS: &[u32] = &[0x083C_956A];
+const POPULOUS_RAM_BANKS: std::ops::RangeInclusive<u8> = 0x40..=0x43;
 
 impl fmt::Debug for Cartridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -99,12 +119,22 @@ impl Cartridge {
             return Err(CartError::TooLarge(bytes.len()));
         }
         let bank_map = bank_map(bytes.len().div_ceil(BANK_SIZE));
+        let hardware = if bytes.len() == SF2_SIZE {
+            Hardware::StreetFighter2 { page: 0 }
+        } else if POPULOUS_CRCS.contains(&crc32(&bytes)) {
+            Hardware::Populous {
+                ram: vec![0; 0x8000],
+            }
+        } else {
+            Hardware::None
+        };
         Ok(Self {
             rom: bytes,
             model,
             region: Region::Japan,
             had_copier_header,
             bank_map,
+            hardware,
         })
     }
 
@@ -116,16 +146,42 @@ impl Cartridge {
         }
     }
 
-    /// Guesses the region from a file name: a `(USA)` or `(U)` tag means a
-    /// TurboGrafx-16 card, anything else a PC Engine card.
-    pub fn region_for_path(path: &Path) -> Region {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_uppercase());
-        match name {
-            Some(n) if n.contains("(USA") || n.contains("(U)") => Region::Usa,
-            _ => Region::Japan,
+    /// The region named by a file name tag, if any: `(USA)`/`(U)` for a
+    /// TurboGrafx-16 card, `(Japan)`/`(J)` for a PC Engine card.
+    pub fn region_tag(path: &Path) -> Option<Region> {
+        let name = path.file_name()?.to_string_lossy().to_ascii_uppercase();
+        if name.contains("(USA") || name.contains("(U)") {
+            Some(Region::Usa)
+        } else if name.contains("(JAPAN") || name.contains("(J)") {
+            Some(Region::Japan)
+        } else {
+            None
         }
+    }
+
+    /// Guesses the region from the boot code. Region checks read the I/O
+    /// port and test bit 6 (`LDA $1000 / AND #$40`): US cards branch away
+    /// when it is clear (`BEQ`) and lock out otherwise; Japanese cards that
+    /// check do the reverse (`BNE`). Without either, Japan is assumed.
+    pub fn detect_region(&self) -> Region {
+        const CHECK: [u8; 5] = [0xAD, 0x00, 0x10, 0x29, 0x40];
+        // The reset code runs from bank 0, mapped at $E000.
+        let boot = &self.rom[..self.rom.len().min(BANK_SIZE)];
+        for window in boot.windows(CHECK.len() + 1) {
+            if window[..CHECK.len()] == CHECK {
+                match window[CHECK.len()] {
+                    0xF0 => return Region::Usa,
+                    0xD0 => return Region::Japan,
+                    _ => {}
+                }
+            }
+        }
+        Region::Japan
+    }
+
+    /// Picks the region: a file name tag if present, else the boot code.
+    pub fn region_for_path(&self, path: &Path) -> Region {
+        Self::region_tag(path).unwrap_or_else(|| self.detect_region())
     }
 
     /// Reads an image from disk, choosing the model from its extension and
@@ -134,7 +190,7 @@ impl Cartridge {
         let bytes = std::fs::read(path).map_err(LoadError::Io)?;
         let mut cart =
             Self::from_bytes(bytes, Self::model_for_path(path)).map_err(LoadError::Cart)?;
-        cart.region = Self::region_for_path(path);
+        cart.region = cart.region_for_path(path);
         Ok(cart)
     }
 
@@ -171,12 +227,43 @@ impl Cartridge {
     /// Reads card bank `bank` ($00-$7F) at `offset` within the bank.
     #[inline]
     pub fn read(&self, bank: u8, offset: u16) -> u8 {
-        let base = self.bank_map[usize::from(bank & 0x7F)];
+        let bank = bank & 0x7F;
+        let base = match &self.hardware {
+            Hardware::StreetFighter2 { page } if bank >= 0x40 => {
+                0x8_0000 * (1 + usize::from(*page)) + usize::from(bank - 0x40) * BANK_SIZE
+            }
+            Hardware::Populous { ram } if POPULOUS_RAM_BANKS.contains(&bank) => {
+                return ram[usize::from(bank - 0x40) * BANK_SIZE + usize::from(offset & 0x1FFF)];
+            }
+            _ => self.bank_map[usize::from(bank)],
+        };
         // A partial final bank reads as open bus.
         self.rom
             .get(base + usize::from(offset & 0x1FFF))
             .copied()
             .unwrap_or(0xFF)
+    }
+}
+
+impl Cartridge {
+    /// A CPU write to card bank `bank`: card RAM or mapper registers.
+    pub fn write(&mut self, bank: u8, offset: u16, value: u8) {
+        let bank = bank & 0x7F;
+        match &mut self.hardware {
+            Hardware::StreetFighter2 { page }
+                if bank == 0 && (0x1FF0..=0x1FF3).contains(&offset) =>
+            {
+                *page = (offset & 3) as u8;
+            }
+            Hardware::Populous { ram } if POPULOUS_RAM_BANKS.contains(&bank) => {
+                ram[usize::from(bank - 0x40) * BANK_SIZE + usize::from(offset & 0x1FFF)] = value;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn hardware(&self) -> &Hardware {
+        &self.hardware
     }
 }
 
@@ -338,21 +425,46 @@ mod tests {
     #[test]
     fn region_from_name() {
         assert_eq!(
-            Cartridge::region_for_path(Path::new("R-Type (USA).pce")),
+            Cartridge::region_tag(Path::new("R-Type (USA).pce")),
+            Some(Region::Usa)
+        );
+        assert_eq!(
+            Cartridge::region_tag(Path::new("Bonk (U).pce")),
+            Some(Region::Usa)
+        );
+        assert_eq!(
+            Cartridge::region_tag(Path::new("R-Type (Japan).pce")),
+            Some(Region::Japan)
+        );
+        assert_eq!(Cartridge::region_tag(Path::new("demo.pce")), None);
+    }
+
+    fn boot_with(code: &[u8]) -> Cartridge {
+        let mut rom = vec![0xEA; BANK_SIZE];
+        rom[0x40..0x40 + code.len()].copy_from_slice(code);
+        Cartridge::from_bytes(rom, Model::PcEngine).unwrap()
+    }
+
+    #[test]
+    fn region_from_boot_code() {
+        // LDA $1000; AND #$40; BEQ ok  -> US card
+        assert_eq!(
+            boot_with(&[0xAD, 0x00, 0x10, 0x29, 0x40, 0xF0, 0x0C]).detect_region(),
             Region::Usa
         );
+        // ...; BNE ok -> Japanese card
         assert_eq!(
-            Cartridge::region_for_path(Path::new("Bonk (U).pce")),
-            Region::Usa
-        );
-        assert_eq!(
-            Cartridge::region_for_path(Path::new("R-Type (Japan).pce")),
+            boot_with(&[0xAD, 0x00, 0x10, 0x29, 0x40, 0xD0, 0x0C]).detect_region(),
             Region::Japan
         );
+        assert_eq!(boot_with(&[]).detect_region(), Region::Japan);
+        // A file name tag wins over the code.
+        let us_code = boot_with(&[0xAD, 0x00, 0x10, 0x29, 0x40, 0xF0, 0x0C]);
         assert_eq!(
-            Cartridge::region_for_path(Path::new("demo.pce")),
+            us_code.region_for_path(Path::new("x (Japan).pce")),
             Region::Japan
         );
+        assert_eq!(us_code.region_for_path(Path::new("hack.pce")), Region::Usa);
     }
 
     #[test]

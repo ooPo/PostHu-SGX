@@ -143,6 +143,7 @@ impl cpu::Bus for Bus {
     fn write(&mut self, addr: u32, value: u8) {
         let bank = (addr >> 13) as u8;
         match bank {
+            0x00..=0x7F => self.cart.write(bank, (addr & 0x1FFF) as u16, value),
             0xF8..=0xFB => {
                 let i = self.ram_index(bank, (addr & 0x1FFF) as u16);
                 self.ram[i] = value;
@@ -247,7 +248,7 @@ impl System {
         self.bus.joypad.set_pad(index, pressed);
     }
 
-    /// Attaches or removes the five-player multitap (attached by default).
+    /// Attaches or removes the five-player multitap (not attached by default).
     pub fn set_multitap(&mut self, attached: bool) {
         self.bus.joypad.set_multitap(attached);
     }
@@ -426,6 +427,7 @@ mod tests {
         bus.vdc.begin_frame();
         for line in 0..LINES_PER_FRAME {
             bus.vdc.begin_line(line);
+            bus.vdc.begin_display_period();
         }
         assert_eq!(cpu::Bus::irq_lines(&mut bus), cpu::IRQ1);
     }
@@ -469,6 +471,7 @@ mod tests {
         vdc2.begin_frame();
         for line in 0..LINES_PER_FRAME {
             vdc2.begin_line(line);
+            vdc2.begin_display_period();
         }
         assert_eq!(bus.irq_lines(), cpu::IRQ1);
     }

@@ -33,8 +33,11 @@
 5. **SuperGrafx** ✅ Second VDC, HuC6202 VPC priority modes and windows,
    ST0/1/2 routing, 32 KiB RAM. All 7 retail titles reach gameplay with both
    layers; homebrew demos run.
-6. **Compatibility sweep.** `sgxtool` boots every image for N frames, flags
-   crashes and hangs, writes a report to `reports/` (git-ignored).
+6. **Compatibility sweep** ✅ `sgxtool sweep` runs every unique image with
+   scripted input, classifies crash / runaway / blank / static / silent, and
+   writes a report and contact sheets to `reports/` (git-ignored). Street
+   Fighter II' mapper and Populous RAM added; 674 of 676 images run. See
+   `docs/COMPATIBILITY.md`.
 7. **Polish.** Save states, battery RAM, scaling/filters, config, debugger
    views (memory, VRAM, sprites, palette).
 8. **CD-ROM².** CD drive + ADPCM + CD-DA, System Card 1.0–3.0 (user-supplied

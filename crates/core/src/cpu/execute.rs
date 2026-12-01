@@ -306,13 +306,16 @@ impl Cpu {
         self.set_flag(V, value & 0x40 != 0);
     }
 
+    /// TSB/TRB test like BIT: unlike the 65C02, the HuC6280 also copies bits
+    /// 7 and 6 of the memory operand (before modification) into N and V.
+    /// Games use `TSB` + `BMI` as a test-and-set lock (e.g. Toy Shop Boys).
     fn tsb(&mut self, v: u8) -> u8 {
-        self.set_flag(Z, self.a & v == 0);
+        self.bit(v);
         v | self.a
     }
 
     fn trb(&mut self, v: u8) -> u8 {
-        self.set_flag(Z, self.a & v == 0);
+        self.bit(v);
         v & !self.a
     }
 

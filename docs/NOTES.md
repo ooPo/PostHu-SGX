@@ -9,7 +9,6 @@ a difference.
 | Area | Current choice | Doubt |
 |---|---|---|
 | `BIT #imm` | Sets Z only (65C02) | Some sources say the HuC6280 also sets N and V from the operand. |
-| `TSB`/`TRB` | Set Z only (65C02) | Some sources say N and V are set from the memory operand. |
 | `ST0/ST1/ST2` cycles | 4 + 1 VDC wait cycle at high speed | Total of 5 matches documentation; the split is assumed. |
 | `TMA` with several bits | Reads the lowest selected MPR | Hardware may OR the selected MPRs. Rarely used. |
 | Unused opcodes | 1-byte, 2-cycle NOPs | Not verified per opcode. |
@@ -21,6 +20,7 @@ a difference.
 | Behaviour | Evidence |
 |---|---|
 | CLI, SEI and PLP change the interrupt mask one instruction late (as on a 6502); RTI takes effect at once | Nazo no Mascarade's timer handler does `CLI` then acknowledges the timer; with immediate CLI it re-enters itself forever. |
+| TSB and TRB set N and V from the memory operand (before modification), like BIT | Toy Shop Boys uses `LDA #$80 / TSB lock / BMI busy` as a test-and-set lock. |
 
 ## Video (VDC / VCE): approximations
 
@@ -42,6 +42,7 @@ a difference.
 | The background row counter advances when each line's display starts, so a BYR write before that point (e.g. in a raster handler during horizontal blank) shows as row BYR + 1 on that line | R-Type's status-bar split draws a stray HUD line otherwise. Power League II's perspective field changes with it; not yet compared to hardware. |
 | Status flags are only set when their interrupt is enabled | Son Son II's vblank handler tests RR first with raster interrupts off; a stale RR sends it down the wrong path and the game never starts. |
 | SATB DMA completion is a separate, later interrupt from vblank | Kore ga Pro Yakyuu '90 waits for a DS-only interrupt; when DS arrived with VD it never left its first state. |
+| Vblank (VD) is raised at the end of horizontal blank, after the raster compare point of the same line | Hisou Kihei X-SERD sets RCR to the line after the display and tests RR first; if both arrive together it skips its vblank work. |
 
 ## SuperGrafx (VPC)
 
@@ -68,15 +69,28 @@ a difference.
 
 ## Input
 
-- A five-player multitap is attached by default; the frontend drives pad 1.
-  `sgxtool` detaches it with `SGX_MULTITAP=0`.
+- A single pad by default; `SGX_MULTITAP=1` attaches a five-player multitap
+  (frontend and tools). Early games read the pad without pulsing CLR, which
+  walks a multitap one port per frame; Youkai Douchuuki then reads past the
+  fifth port and resets.
 - Past the fifth pad the multitap returns 0 on the data lines (assumed).
+
+## Cards
+
+- Region: a `(USA)`/`(U)` or `(Japan)`/`(J)` file name tag wins; otherwise the
+  boot bank is scanned for the region check (`LDA $1000 / AND #$40` then `BEQ`
+  = US card, `BNE` = Japanese card); default Japan.
+- Street Fighter II' (2.5 MiB): writes to $1FF0-$1FF3 of bank 0 select the
+  512 KiB page at $40-$7F.
+- Populous (by CRC): 32 KiB RAM at banks $40-$43.
+- Not yet: Arcade Card, Tennokoe/CD backup RAM (bank $F7).
 
 ## Known game issues
 
 | Game | Symptom | Notes |
 |---|---|---|
 | Power League II (J) | Field perspective shifted by one line compared with milestone 2 | Follows the BYR + 1 rule above; needs a hardware comparison. |
+| Battle Royale (USA) | Black screen | Waits for the timer counter to read non-zero with reload 0; see `docs/COMPATIBILITY.md`. |
 | Momotarou Densetsu II (J) | "No backup unit" message | Correct without backup RAM; needs bank $F7 battery RAM (milestone 7). |
 
 ## Test vectors

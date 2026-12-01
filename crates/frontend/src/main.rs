@@ -115,6 +115,13 @@ fn pad_state(keys: &KeyboardState) -> u8 {
 fn load(path: &Path) -> Result<System, String> {
     Cartridge::load(path)
         .map(System::new)
+        .map(|mut system| {
+            // SGX_MULTITAP=1 attaches the five-player multitap.
+            if std::env::var("SGX_MULTITAP").is_ok_and(|v| v == "1") {
+                system.set_multitap(true);
+            }
+            system
+        })
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 

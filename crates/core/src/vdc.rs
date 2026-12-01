@@ -99,6 +99,8 @@ pub struct Vdc {
     bg_y: u16,
     in_display: bool,
     first_display_line: bool,
+    /// The display just ended; vblank is raised at this line's display point.
+    vblank_starting: bool,
 
     // Scratch buffers for one line.
     sprite_line: Vec<SpritePixel>,
@@ -163,6 +165,7 @@ impl Vdc {
             bg_y: 0,
             in_display: false,
             first_display_line: false,
+            vblank_starting: false,
             sprite_line: Vec::new(),
             bg_line: Vec::new(),
             layer_line: Vec::new(),
@@ -331,11 +334,7 @@ impl Vdc {
 
         if line == self.display_end {
             self.in_display = false;
-            self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
-            if self.satb_pending || self.regs[DCR] & DCR_SATB_AUTO != 0 {
-                self.satb_pending = false;
-                self.satb_dma();
-            }
+            self.vblank_starting = true;
         }
 
         if self.raster == self.regs[RCR] & 0x3FF {
@@ -346,7 +345,19 @@ impl Vdc {
     /// Called when the beam reaches the start of the line's display period
     /// (after the horizontal blank). The background row counter advances
     /// here, so a BYR write at any point before it shows as row BYR + 1.
+    ///
+    /// Vertical blank is also signalled here rather than at the raster
+    /// compare point: a raster interrupt set for the line after the display
+    /// must arrive separately from vblank (Hisou Kihei X-SERD tests RR first
+    /// and would otherwise skip its vblank work).
     pub fn begin_display_period(&mut self) {
+        if std::mem::take(&mut self.vblank_starting) {
+            self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
+            if self.satb_pending || self.regs[DCR] & DCR_SATB_AUTO != 0 {
+                self.satb_pending = false;
+                self.satb_dma();
+            }
+        }
         if !self.in_display {
             return;
         }
@@ -548,6 +559,12 @@ mod tests {
         vdc
     }
 
+    /// A whole line: its start (raster compare) and its display point.
+    fn step_line(vdc: &mut Vdc, line: u32) {
+        vdc.begin_line(line);
+        vdc.begin_display_period();
+    }
+
     fn start_display(vdc: &mut Vdc) {
         vdc.begin_frame();
         for line in 0..=vdc.display_start {
@@ -600,10 +617,11 @@ mod tests {
         set_reg(&mut vdc, CR as u8, CR_VBLANK_IRQ);
         vdc.begin_frame();
         for line in 0..vdc.display_end {
-            vdc.begin_line(line);
+            step_line(&mut vdc, line);
             assert!(!vdc.irq());
         }
-        vdc.begin_line(vdc.display_end);
+        let end = vdc.display_end;
+        step_line(&mut vdc, end);
         assert!(vdc.irq());
         assert_eq!(vdc.read(0) & status::VD, status::VD);
         assert!(!vdc.irq());
@@ -617,11 +635,30 @@ mod tests {
         set_reg(&mut vdc, RCR as u8, 64 + 10);
         vdc.begin_frame();
         for line in 0..vdc.display_end {
-            vdc.begin_line(line);
+            step_line(&mut vdc, line);
         }
         assert_eq!(vdc.read(0), 0, "raster match with RC off sets nothing");
-        vdc.begin_line(vdc.display_end);
+        let end = vdc.display_end;
+        step_line(&mut vdc, end);
         assert_eq!(vdc.read(0), status::VD);
+    }
+
+    #[test]
+    fn vblank_follows_a_raster_interrupt_on_the_same_line() {
+        let mut vdc = display();
+        set_reg(&mut vdc, CR as u8, CR_VBLANK_IRQ | CR_RASTER_IRQ);
+        vdc.begin_frame();
+        // RCR for the first line after the display.
+        let after_display = 64 + (vdc.display_end - vdc.display_start) as u16;
+        set_reg(&mut vdc, RCR as u8, after_display);
+        for line in 0..vdc.display_end {
+            step_line(&mut vdc, line);
+            vdc.read(0);
+        }
+        vdc.begin_line(vdc.display_end);
+        assert_eq!(vdc.read(0), status::RR, "raster interrupt first, alone");
+        vdc.begin_display_period();
+        assert_eq!(vdc.read(0), status::VD, "then vblank");
     }
 
     #[test]
@@ -753,12 +790,12 @@ mod tests {
         set_reg(&mut vdc, SATB as u8, 0x1000);
         vdc.begin_frame();
         for line in 0..=vdc.display_end {
-            vdc.begin_line(line);
+            step_line(&mut vdc, line);
         }
         assert_eq!(&vdc.sat[0..3], &[1, 2, 3]);
         assert_eq!(vdc.status & status::DS, 0, "DMA still running");
         for line in vdc.display_end + 1..=vdc.display_end + SATB_DMA_LINES {
-            vdc.begin_line(line);
+            step_line(&mut vdc, line);
         }
         assert_eq!(vdc.status & status::DS, status::DS);
     }

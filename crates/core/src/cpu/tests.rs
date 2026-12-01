@@ -293,6 +293,25 @@ fn tst_sets_flags_from_memory_and_mask() {
 }
 
 #[test]
+fn tsb_and_trb_set_n_and_v_from_memory() {
+    // LDA #$80; TSB $10 (memory $40): N from memory (0) despite LDA's N=1.
+    let (mut cpu, mut bus) = setup(&[0xA9, 0x80, 0x04, 0x10, 0x04, 0x10, 0xA9, 0x01, 0x14, 0x10]);
+    bus.mem[ZP + 0x10] = 0x40;
+    run(&mut cpu, &mut bus, 2);
+    assert_eq!(bus.mem[ZP + 0x10], 0xC0);
+    assert_eq!(cpu.p & flags::N, 0, "N = old bit 7");
+    assert!(cpu.p & flags::V != 0, "V = old bit 6");
+    assert!(cpu.p & flags::Z != 0, "Z = (A & old) == 0");
+    // Second TSB sees the lock bit already set.
+    run(&mut cpu, &mut bus, 1);
+    assert!(cpu.p & flags::N != 0);
+    // TRB #$01 on $C0.
+    run(&mut cpu, &mut bus, 2);
+    assert_eq!(bus.mem[ZP + 0x10], 0xC0);
+    assert!(cpu.p & flags::N != 0 && cpu.p & flags::V != 0);
+}
+
+#[test]
 fn speed_switch_changes_master_cycles() {
     // CSL; NOP; CSH; NOP
     let (mut cpu, mut bus) = setup(&[0x54, 0xEA, 0xD4, 0xEA]);

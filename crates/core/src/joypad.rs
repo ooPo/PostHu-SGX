@@ -45,12 +45,14 @@ pub struct Joypad {
 }
 
 impl Joypad {
-    /// A port with a multitap attached, which games treat the same as a
-    /// single pad in port 1.
+    /// A port with a single pad. A multitap can be attached with
+    /// [`Joypad::set_multitap`]; it is off by default because early games
+    /// read the pad without the CLR reset, which walks a multitap past its
+    /// fifth port (Youkai Douchuuki then sees every button held and resets).
     pub fn new(region: Region) -> Self {
         Self {
             region,
-            multitap: true,
+            multitap: false,
             pads: [0; MULTITAP_PORTS],
             selected: 0,
             sel: false,
@@ -127,7 +129,6 @@ mod tests {
     #[test]
     fn reads_selected_half_active_low() {
         let mut pad = Joypad::new(Region::Japan);
-        pad.set_multitap(false);
         pad.set_pad(0, buttons::RUN | buttons::LEFT);
         pad.write(1);
         assert_eq!(pad.read() & 0x0F, 0x07, "directions: left pressed");
@@ -152,6 +153,7 @@ mod tests {
     #[test]
     fn multitap_cycles_through_five_pads() {
         let mut pad = Joypad::new(Region::Japan);
+        pad.set_multitap(true);
         pad.set_pad(0, buttons::I);
         pad.set_pad(2, buttons::UP);
         pad.set_pad(4, buttons::RUN | buttons::DOWN);

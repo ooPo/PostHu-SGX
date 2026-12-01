@@ -2,8 +2,8 @@
 
 A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
 
-**Status:** milestone 5 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 and
-all SuperGrafx games boot and play with graphics and sound.
+**Status:** milestone 6 of [docs/PLAN.md](docs/PLAN.md). PC Engine / TurboGrafx-16 and
+SuperGrafx games play with graphics and sound; see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## No game data included
 
@@ -30,7 +30,8 @@ cargo run --release -p sgx-frontend -- path/to/game.pce
 ```
 
 `.sgx` files run as SuperGrafx, everything else as PC Engine. Files tagged
-`(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console).
+`(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console);
+untagged files are checked for a region test in their boot code.
 
 | Pad | Keyboard |
 |---|---|
@@ -39,8 +40,8 @@ cargo run --release -p sgx-frontend -- path/to/game.pce
 | Select | Right Shift or Backspace |
 | Run | Enter |
 
-A five-player multitap is attached, with the keyboard as pad 1. Esc quits;
-drop a file on the window to load it.
+The keyboard is pad 1; `SGX_MULTITAP=1` attaches a five-player multitap.
+Esc quits; drop a file on the window to load it.
 
 ### Tools
 
@@ -50,12 +51,14 @@ cargo run -p sgx-tools -- scan roms/           # load every image in a folder
 cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
 cargo run -p sgx-tools -- trace game.pce 200 600 300:run   # 200 instructions from frame 600
 cargo run -p sgx-tools -- vdc game.pce 600     # VDC (and SuperGrafx VPC) registers
+cargo run -p sgx-tools -- dis game.pce E000 40 600   # disassemble after 600 frames
+cargo run --release -p sgx-tools -- sweep roms/ reports/sweep   # compatibility sweep
 cargo run -p sgx-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
 cargo run -p sgx-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
 cargo run -p sgx-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
 ```
 
-`SGX_MULTITAP=0` runs the tools with a single pad instead of the multitap.
+`SGX_MULTITAP=1` attaches the multitap in the tools as well.
 `SGX_STATS=1` makes the window app print its average frame rate on exit.
 
 ## Tests
