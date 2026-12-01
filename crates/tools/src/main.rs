@@ -14,6 +14,11 @@
 //!   sgxtool dis <file> <addr> [count] [frames]
 //!                                  disassemble at a logical address (hex)
 //!                                  with the MPRs as they are after some frames
+//!   sgxtool dump <file> <frames> <out-dir> [frame:buttons ...]
+//!                                  palette, VRAM tiles/sprites, BG map, SAT
+//!   sgxtool statecheck <file> <frames>
+//!                                  save a state halfway, load it into a fresh
+//!                                  machine and check both runs stay identical
 //!   sgxtool sweep <dir> <out-dir> [frames]
 //!                                  run every image, report compatibility
 //!   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]
@@ -21,12 +26,13 @@
 //!   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
 //!                                  run each image and tile the last frames
 
-mod png;
+mod dump;
 mod sheet;
 mod sweep;
 
 use sgx_core::cpu::disassemble;
 use sgx_core::joypad::buttons;
+use sgx_core::png;
 use sgx_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -51,6 +57,8 @@ const USAGE: &str = "usage:
   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
   sgxtool vdc <file> <frames>
   sgxtool dis <file> <hex-addr> [count] [frames]
+  sgxtool dump <file> <frames> <out-dir> [frame:buttons ...]
+  sgxtool statecheck <file> <frames>
   sgxtool sweep <dir> <out-dir> [frames]
   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
@@ -114,6 +122,16 @@ fn main() -> ExitCode {
                 _ => Err(USAGE.to_string()),
             }
         }
+        Some("statecheck") if args.len() == 3 => match args[2].parse::<u64>() {
+            Ok(frames) => state_check(Path::new(&args[1]), frames),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
+        Some("dump") if args.len() >= 4 => match args[2].parse::<u64>() {
+            Ok(frames) => {
+                dump_command(Path::new(&args[1]), frames, Path::new(&args[3]), &args[4..])
+            }
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -490,5 +508,53 @@ fn dis(path: &Path, mut addr: u16, count: u64, frames: u64) -> Result<(), String
         println!("{:04X}  {:<20} {}", insn.addr, bytes.join(" "), insn.text);
         addr = addr.wrapping_add(insn.bytes.len() as u16);
     }
+    Ok(())
+}
+
+fn state_check(path: &Path, frames: u64) -> Result<(), String> {
+    let load = || Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()));
+    let mut a = new_system(load()?);
+    // Press Run now and then so the game gets past its title screen.
+    let pad = |n: u64| if n % 120 < 6 { buttons::RUN } else { 0 };
+    for n in 0..frames / 2 {
+        a.set_pad(0, pad(n));
+        a.run_frame();
+    }
+    let state = a.save_state();
+    let mut b = new_system(load()?);
+    b.load_state(&state).map_err(|e| e.to_string())?;
+    for n in frames / 2..frames {
+        a.set_pad(0, pad(n));
+        b.set_pad(0, pad(n));
+        a.run_frame();
+        b.run_frame();
+        if a.frame().hash() != b.frame().hash() {
+            return Err(format!("frames differ at frame {n}"));
+        }
+    }
+    println!(
+        "state of {} bytes; {} frames after loading match",
+        state.len(),
+        frames - frames / 2
+    );
+    Ok(())
+}
+
+fn dump_command(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
+    let inputs = parse_inputs(inputs)?;
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = new_system(cart);
+    for n in 0..frames {
+        system.set_pad(0, held(&inputs, n));
+        system.run_frame();
+    }
+    dump::dump(&system, out)?;
+    let f = system.frame();
+    std::fs::write(
+        out.join("screen.png"),
+        png::encode(f.width(), f.height(), f.pixels()),
+    )
+    .map_err(|e| e.to_string())?;
+    println!("wrote {}", out.display());
     Ok(())
 }

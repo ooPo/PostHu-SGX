@@ -16,7 +16,7 @@ pub const MAX_ROM_SIZE: usize = 0x28_0000;
 
 /// Which market the console is from, as reported by the I/O port. US games
 /// refuse to run on a Japanese console and some Japanese games the reverse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Region {
     Japan,
     /// TurboGrafx-16 (North America).
@@ -24,7 +24,7 @@ pub enum Region {
 }
 
 /// Which console a card image is meant for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Model {
     /// PC Engine / TurboGrafx-16: one VDC, 8 KiB work RAM.
     PcEngine,
@@ -64,19 +64,22 @@ impl fmt::Display for CartError {
 impl std::error::Error for CartError {}
 
 /// A loaded card image with any copier header removed.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Cartridge {
+    /// Not part of save states; re-attached from the loaded card.
+    #[serde(skip)]
     rom: Vec<u8>,
     model: Model,
     region: Region,
     had_copier_header: bool,
     /// ROM offset for each of the 128 card banks ($00-$7F).
+    #[serde(skip, default = "empty_bank_map")]
     bank_map: [usize; 128],
     hardware: Hardware,
 }
 
 /// Extra hardware on a few cards.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Hardware {
     /// ROM only.
     None,
@@ -86,6 +89,10 @@ pub enum Hardware {
     StreetFighter2 { page: u8 },
     /// Populous: 32 KiB of RAM at banks $40-$43.
     Populous { ram: Vec<u8> },
+}
+
+fn empty_bank_map() -> [usize; 128] {
+    [0; 128]
 }
 
 /// Size of a Street Fighter II' card.
@@ -260,6 +267,13 @@ impl Cartridge {
             }
             _ => {}
         }
+    }
+
+    /// Takes the ROM data (not stored in save states) from `other`, the
+    /// same card loaded from disk.
+    pub(crate) fn attach_rom_from(&mut self, other: &Cartridge) {
+        self.rom = other.rom.clone();
+        self.bank_map = other.bank_map;
     }
 
     pub fn hardware(&self) -> &Hardware {

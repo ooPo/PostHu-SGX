@@ -76,10 +76,11 @@ const SATB_DMA_LINES: u32 = 4;
 /// Lines per frame; the vertical window is clamped to fit.
 const LINES_PER_FRAME: u32 = 263;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vdc {
     vram: Vec<u16>,
     /// Sprite attribute table: 64 sprites × 4 words, filled by SATB DMA.
-    sat: [u16; 256],
+    sat: Vec<u16>,
     regs: [u16; 0x20],
     /// Address register: selects which register ports 2/3 access.
     ar: usize,
@@ -103,8 +104,11 @@ pub struct Vdc {
     vblank_starting: bool,
 
     // Scratch buffers for one line.
+    #[serde(skip)]
     sprite_line: Vec<SpritePixel>,
+    #[serde(skip)]
     bg_line: Vec<u16>,
+    #[serde(skip)]
     layer_line: Vec<Layers>,
 }
 
@@ -151,7 +155,7 @@ impl Vdc {
     pub fn new() -> Self {
         Self {
             vram: vec![0; VRAM_WORDS],
-            sat: [0; 256],
+            sat: vec![0; 256],
             regs: [0; 0x20],
             ar: 0,
             status: 0,
@@ -175,6 +179,48 @@ impl Vdc {
     /// All 32 register slots (for debugging; unused slots read as written).
     pub fn registers(&self) -> &[u16; 0x20] {
         &self.regs
+    }
+
+    /// A VRAM word (0 for the absent upper half), for debug views.
+    pub fn vram_word(&self, addr: u16) -> u16 {
+        self.vram_read(addr)
+    }
+
+    /// Sprite attribute table entry `n` (0-63): Y, X, pattern, attributes.
+    pub fn sat_entry(&self, n: usize) -> [u16; 4] {
+        [
+            self.sat[n * 4],
+            self.sat[n * 4 + 1],
+            self.sat[n * 4 + 2],
+            self.sat[n * 4 + 3],
+        ]
+    }
+
+    /// Background map size in tiles (width, height), from MWR.
+    pub fn map_size(&self) -> (u16, u16) {
+        let mwr = self.regs[MWR];
+        let w = [32, 64, 128, 128][usize::from((mwr >> 4) & 3)];
+        (w, if mwr & 0x40 != 0 { 64 } else { 32 })
+    }
+
+    /// Colour (0-15) of pixel (x, y) of 8x8 background tile `tile`.
+    pub fn tile_pixel(&self, tile: u16, x: u16, y: u16) -> u16 {
+        let base = (tile & 0x0FFF) * 16 + (y & 7);
+        let (p01, p23) = (self.vram_read(base), self.vram_read(base + 8));
+        let bit = 7 - (x & 7);
+        ((p01 >> bit) & 1)
+            | (((p01 >> (bit + 8)) & 1) << 1)
+            | (((p23 >> bit) & 1) << 2)
+            | (((p23 >> (bit + 8)) & 1) << 3)
+    }
+
+    /// Colour (0-15) of pixel (x, y) of 16x16 sprite pattern `pattern` (0-1023).
+    pub fn sprite_pixel(&self, pattern: u16, x: u16, y: u16) -> u16 {
+        let addr = (pattern & 0x3FF) * 64 + (y & 15);
+        let bit = 15 - (x & 15);
+        (0..4u16).fold(0, |c, plane| {
+            c | (((self.vram_read(addr + plane * 16) >> bit) & 1) << plane)
+        })
     }
 
     /// The vertical display window latched for this frame: first line and

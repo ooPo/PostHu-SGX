@@ -1,7 +1,7 @@
-//! Minimal PNG writer (RGB, 8-bit, uncompressed deflate). Good enough for
-//! screenshots without pulling in an image library.
+//! Minimal PNG writer (RGB, 8-bit, uncompressed deflate) for screenshots,
+//! without pulling in an image library.
 
-use sgx_core::cart::crc32;
+use crate::cart::crc32;
 
 fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);

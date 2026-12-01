@@ -32,7 +32,7 @@ const MAX_BUFFERED: usize = SAMPLE_RATE as usize * 2 * 2;
 /// DC-blocker pole (high-pass corner around 6 Hz at 48 kHz).
 const DC_POLE: f32 = 0.9992;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Channel {
     /// 12-bit wave period in PSG clocks per waveform step (0 means 4096).
     period: u16,
@@ -156,6 +156,7 @@ impl Channel {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Psg {
     channels: [Channel; 6],
     selected: usize,
@@ -164,6 +165,7 @@ pub struct Psg {
     lfo_frequency: u8,
     lfo_control: u8,
     /// Gain for each total attenuation in volume steps.
+    #[serde(skip, default = "gain_table")]
     gain_table: [f32; 92],
 
     /// Master cycles not yet converted to PSG clocks.
@@ -178,7 +180,17 @@ pub struct Psg {
     dc_in: [f32; 2],
     dc_out: [f32; 2],
     /// Interleaved stereo output not yet collected.
+    #[serde(skip)]
     output: Vec<f32>,
+}
+
+/// Gain for each total attenuation, in volume steps of [`DB_PER_STEP`].
+fn gain_table() -> [f32; 92] {
+    let mut table = [0.0; 92];
+    for (steps, gain) in table.iter_mut().enumerate() {
+        *gain = 10f32.powf(-(steps as f32) * DB_PER_STEP / 20.0);
+    }
+    table
 }
 
 impl Default for Psg {
@@ -189,17 +201,13 @@ impl Default for Psg {
 
 impl Psg {
     pub fn new() -> Self {
-        let mut gain_table = [0.0; 92];
-        for (steps, gain) in gain_table.iter_mut().enumerate() {
-            *gain = 10f32.powf(-(steps as f32) * DB_PER_STEP / 20.0);
-        }
         Self {
             channels: Default::default(),
             selected: 0,
             main_volume: 0,
             lfo_frequency: 0,
             lfo_control: 0,
-            gain_table,
+            gain_table: gain_table(),
             master_remainder: 0,
             pending: 0,
             phase: 0,

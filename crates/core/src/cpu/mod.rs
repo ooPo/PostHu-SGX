@@ -71,7 +71,7 @@ const MASTER_PER_TIMER_TICK: u32 = 1024 * MASTER_PER_CYCLE_FAST;
 /// CPU cycles taken to enter an interrupt handler.
 const INTERRUPT_CYCLES: u32 = 8;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Timer {
     reload: u8,
     counter: u8,
@@ -80,7 +80,7 @@ struct Timer {
     prescaler: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Cpu {
     pub a: u8,
     pub x: u8,
@@ -184,11 +184,14 @@ impl Cpu {
             let i_before = self.p & flags::I != 0;
             self.execute(bus, opcode, t);
             // Interrupts are polled during an instruction's last cycle. CLI,
-            // SEI and PLP change I after that poll, so the next instruction
-            // still runs under the old setting; everything else (including
-            // RTI) takes effect immediately.
+            // SEI, PLP and RTI change I after that poll, so the next
+            // instruction still runs under the old setting. (For RTI this
+            // means one instruction of the interrupted code always runs
+            // before a still-pending interrupt is taken again; Maniac Pro
+            // Wres relies on it to make progress when its timer handler is
+            // re-entered.)
             self.irq_masked = match opcode {
-                0x58 | 0x78 | 0x28 => i_before,
+                0x58 | 0x78 | 0x28 | 0x40 => i_before,
                 _ => self.p & flags::I != 0,
             };
             u32::from(execute::CYCLES[usize::from(opcode)])

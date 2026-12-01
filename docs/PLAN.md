@@ -38,7 +38,9 @@
    writes a report and contact sheets to `reports/` (git-ignored). Street
    Fighter II' mapper and Populous RAM added; 674 of 676 images run. See
    `docs/COMPATIBILITY.md`.
-7. **Polish.** Save states, battery RAM, scaling/filters, config, debugger
-   views (memory, VRAM, sprites, palette).
+7. **Polish** ✅ Backup RAM (bank $F7, saved per game), save states with
+   slots, settings file, hotkeys (pause, reset, fast-forward, screenshot,
+   fullscreen), gamepad support, scaling/aspect/filter options. Debug views
+   via `sgxtool dump` (palette, VRAM tiles and sprite patterns, BG map, SAT).
 8. **CD-ROM².** CD drive + ADPCM + CD-DA, System Card 1.0–3.0 (user-supplied
    BIOS), then Arcade Card.

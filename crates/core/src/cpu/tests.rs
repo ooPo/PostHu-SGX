@@ -403,16 +403,19 @@ fn sei_still_allows_one_pending_interrupt() {
 }
 
 #[test]
-fn rti_unmasks_immediately() {
-    // Handler at $F200 is RTI; the pushed P has I clear.
-    let (mut cpu, mut bus) = setup(&[0x58, 0xEA, 0xEA]);
+fn rti_runs_one_instruction_before_a_pending_interrupt() {
+    // Handler at $F200 is RTI and does not acknowledge, so IRQ1 stays
+    // pending; each return still lets one instruction of the main code run.
+    let (mut cpu, mut bus) = setup(&[0x58, 0xEA, 0xE8, 0xE8, 0xE8]);
     bus.mem[0xF200 - 0xE000] = 0x40;
     run(&mut cpu, &mut bus, 2);
     bus.irq = IRQ1;
     run(&mut cpu, &mut bus, 2); // enter handler, RTI
     assert_eq!(cpu.pc, 0xE002);
     run(&mut cpu, &mut bus, 1);
-    assert_eq!(cpu.pc, 0xF200, "still-pending IRQ is taken right after RTI");
+    assert_eq!(cpu.x, 1, "INX ran before the interrupt was taken again");
+    run(&mut cpu, &mut bus, 1);
+    assert_eq!(cpu.pc, 0xF200);
 }
 
 #[test]

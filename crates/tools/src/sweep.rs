@@ -14,8 +14,9 @@
 //! The report goes to `<out>/sweep.md` and `<out>/sweep.csv`, with contact
 //! sheets of every image's last frame in `<out>/sheet_NNN.png`.
 
-use crate::{png, sheet};
+use crate::sheet;
 use sgx_core::joypad::buttons;
+use sgx_core::png;
 use sgx_core::{Cartridge, Frame, Model, System};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;

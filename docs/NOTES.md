@@ -19,7 +19,8 @@ a difference.
 
 | Behaviour | Evidence |
 |---|---|
-| CLI, SEI and PLP change the interrupt mask one instruction late (as on a 6502); RTI takes effect at once | Nazo no Mascarade's timer handler does `CLI` then acknowledges the timer; with immediate CLI it re-enters itself forever. |
+| CLI, SEI and PLP change the interrupt mask one instruction late (as on a 6502) | Nazo no Mascarade's timer handler does `CLI` then acknowledges the timer; with immediate CLI it re-enters itself forever. |
+| RTI also unmasks one instruction late, so a still-pending interrupt is taken only after one instruction of the interrupted code (unlike a 6502) | Maniac Pro Wres re-enters its timer handler, which returns without acknowledging when busy; with immediate RTI the outer handler never advances. |
 | TSB and TRB set N and V from the memory operand (before modification), like BIT | Toy Shop Boys uses `LDA #$80 / TSB lock / BMI busy` as a test-and-set lock. |
 
 ## Video (VDC / VCE): approximations
@@ -83,7 +84,20 @@ a difference.
 - Street Fighter II' (2.5 MiB): writes to $1FF0-$1FF3 of bank 0 select the
   512 KiB page at $40-$7F.
 - Populous (by CRC): 32 KiB RAM at banks $40-$43.
-- Not yet: Arcade Card, Tennokoe/CD backup RAM (bank $F7).
+- Backup RAM: 2 KiB at bank $F7, present by default. Locked at power-on;
+  writing bit 7 to $1807 unlocks it, reading $1803 locks it. A new one is
+  formatted (`HUBM`, end $8800, next free $8010). The rest of the CD
+  interface ($1800-$1BFF) reads $FF.
+- Not yet: Arcade Card.
+
+## Save states
+
+`SGXS`, format version (u32), card CRC-32 (u32), then the machine
+serialised with bincode. The card ROM, the frame's pixels and scratch
+buffers are not stored; derived tables (RGB palette, volume table, bank map)
+are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
+struct changes. `sgxtool statecheck` verifies that a restored machine runs
+identically to the original.
 
 ## Known game issues
 
@@ -91,7 +105,6 @@ a difference.
 |---|---|---|
 | Power League II (J) | Field perspective shifted by one line compared with milestone 2 | Follows the BYR + 1 rule above; needs a hardware comparison. |
 | Battle Royale (USA) | Black screen | Waits for the timer counter to read non-zero with reload 0; see `docs/COMPATIBILITY.md`. |
-| Momotarou Densetsu II (J) | "No backup unit" message | Correct without backup RAM; needs bank $F7 battery RAM (milestone 7). |
 
 ## Test vectors
 

@@ -5,7 +5,7 @@
 //! entry 256 the overscan border colour.
 
 /// Pixel clock, selected by bits 0-1 of the control register.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DotClock {
     /// 5.37 MHz: master / 4.
     Mhz5,
@@ -36,12 +36,14 @@ impl DotClock {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vce {
     control: u8,
     /// Colour table address (9 bits).
     addr: u16,
-    palette: [u16; 512],
+    palette: Vec<u16>,
     /// `palette` converted to 0x00RRGGBB.
+    #[serde(skip, default = "blank_rgb")]
     rgb: [u32; 512],
 }
 
@@ -66,12 +68,24 @@ fn to_rgb(colour: u16, grayscale: bool) -> u32 {
     }
 }
 
+fn blank_rgb() -> [u32; 512] {
+    [0; 512]
+}
+
 impl Vce {
+    /// Recomputes the RGB cache from the palette (after loading a state).
+    pub(crate) fn rebuild_rgb(&mut self) {
+        let gray = self.grayscale();
+        for (rgb, &colour) in self.rgb.iter_mut().zip(&self.palette) {
+            *rgb = to_rgb(colour, gray);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             control: 0,
             addr: 0,
-            palette: [0; 512],
+            palette: vec![0; 512],
             rgb: [0; 512],
         }
     }
@@ -92,6 +106,11 @@ impl Vce {
     #[inline]
     pub fn rgb(&self, index: u16) -> u32 {
         self.rgb[usize::from(index & 0x1FF)]
+    }
+
+    /// The 9-bit GRB value of palette entry `index`.
+    pub fn colour(&self, index: u16) -> u16 {
+        self.palette[usize::from(index & 0x1FF)]
     }
 
     /// The border colour shown outside the active display.

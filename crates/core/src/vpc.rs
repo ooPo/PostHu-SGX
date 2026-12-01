@@ -71,6 +71,7 @@ const ORDERS: [[Layer; 6]; 3] = [
     ],
 ];
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vpc {
     /// Settings for: both windows, window 2 only, window 1 only, neither.
     regions: [u8; 4],

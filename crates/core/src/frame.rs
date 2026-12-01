@@ -4,11 +4,20 @@
 ///
 /// The visible width depends on the VCE pixel clock (roughly 256, 341 or 512
 /// pixels), so the dimensions can change between frames.
-#[derive(Clone)]
+/// In save states only the dimensions are kept; every frame is redrawn
+/// completely, so the pixels follow on the next frame.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Frame {
     width: usize,
     height: usize,
+    #[serde(skip)]
     pixels: Vec<u32>,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self::new(256, 240)
+    }
 }
 
 impl Frame {

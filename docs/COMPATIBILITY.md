@@ -9,7 +9,7 @@ The sweep catches crashes, runaway CPUs and blank screens; it cannot judge
 whether graphics or sound are *correct*. Contact sheets of every image were
 reviewed by eye for obvious corruption.
 
-## Latest result (milestone 6)
+## Latest result (milestone 7)
 
 | Result | Count |
 |---|---|
@@ -28,7 +28,6 @@ screens, menus and board games waiting for input) and about 80 were silent
 | Battle Royale (USA) | Black screen | Seeds its random generator by waiting for the timer counter ($0C00) to read non-zero, with the reload value set to 0. Under the documented timer behaviour that never happens; real hardware must differ in a way not yet identified. |
 | Color test (PD) | Reported blank | Correct: it fills the screen with one colour. |
 | Power League II (J) | Field perspective may be one line off | Follows the BYR + 1 rule; needs a hardware comparison. |
-| Momotarou Densetsu II (J) and others | "No backup unit" | Correct without backup RAM; battery RAM is milestone 7. |
 | Energy (J) | Silent, static title for ~30 s | Correct: the game ignores Run until its attract timer runs out. |
 
 ## Fixed during the sweep
@@ -41,3 +40,5 @@ screens, menus and board games waiting for input) and about 80 were silent
 | Final Lap Twin Challenge (hack) | US region lockout; untagged images now detect the region from their boot code. |
 | Street Fighter II' (J) and translation | 2.5 MiB bank-switching mapper. |
 | Populous (J) | 32 KiB on-card RAM. |
+| Momotarou Densetsu II (J), Ten no Koe Bank (J) and other saving games | Backup RAM added (milestone 7). |
+| Maniac Pro Wres (J) | RTI must let one instruction run before a pending interrupt (found when backup RAM changed its timing). |

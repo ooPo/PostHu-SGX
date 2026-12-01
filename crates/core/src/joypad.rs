@@ -33,7 +33,7 @@ const NO_CD: u8 = 0x80;
 /// Bits 4-5 are not connected and read high.
 const UNUSED: u8 = 0x30;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Joypad {
     region: Region,
     multitap: bool,
@@ -58,6 +58,10 @@ impl Joypad {
             sel: false,
             clr: false,
         }
+    }
+
+    pub fn multitap(&self) -> bool {
+        self.multitap
     }
 
     pub fn set_multitap(&mut self, attached: bool) {

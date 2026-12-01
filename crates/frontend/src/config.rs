@@ -1,0 +1,225 @@
+//! Settings file and data directories.
+//!
+//! Everything lives under one data directory (override with `SGX_DATA_DIR`):
+//!
+//! - macOS: `~/Library/Application Support/supergrafx`
+//! - Windows: `%APPDATA%\supergrafx`
+//! - others: `$XDG_DATA_HOME/supergrafx` or `~/.local/share/supergrafx`
+//!
+//! It holds `settings.txt`, `saves/` (backup RAM), `states/` and
+//! `screenshots/`. The settings file is `key = value` lines; `#` starts a
+//! comment. A commented default is written on first run.
+
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_SETTINGS: &str = "\
+# supergrafx settings. Lines are `key = value`; `#` starts a comment.
+
+# How the picture fills the window: fit (as large as possible) or integer
+# (whole multiples of the console's line count, for even scanlines).
+scale = fit
+
+# Picture shape: 4:3 (as on a TV) or square (one console pixel per square).
+aspect = 4:3
+
+# Scaling filter: nearest (sharp) or linear (smooth).
+filter = nearest
+
+# Console region: auto (from the file name or the game's own check),
+# japan (PC Engine) or usa (TurboGrafx-16).
+region = auto
+
+# Five-player multitap. Some early games misbehave with one attached.
+multitap = false
+
+# Backup RAM (Tennokoe / CD-ROM / Duo), saved per game.
+backup_ram = true
+";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    Fit,
+    Integer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aspect {
+    Tv,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Nearest,
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegionSetting {
+    Auto,
+    Japan,
+    Usa,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub scale: Scale,
+    pub aspect: Aspect,
+    pub filter: Filter,
+    pub region: RegionSetting,
+    pub multitap: bool,
+    pub backup_ram: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            scale: Scale::Fit,
+            aspect: Aspect::Tv,
+            filter: Filter::Nearest,
+            region: RegionSetting::Auto,
+            multitap: false,
+            backup_ram: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Parses a settings file. Unknown keys and bad values are reported as
+    /// warnings and otherwise ignored.
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let mut s = Settings::default();
+        let mut warnings = Vec::new();
+        for (n, raw) in text.lines().enumerate() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                warnings.push(format!("line {}: expected `key = value`", n + 1));
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim().to_ascii_lowercase());
+            let bool_value = match value.as_str() {
+                "true" | "yes" | "on" | "1" => Some(true),
+                "false" | "no" | "off" | "0" => Some(false),
+                _ => None,
+            };
+            let v = value.as_str();
+            let ok = match key {
+                "scale" => pick(v, &[("fit", Scale::Fit), ("integer", Scale::Integer)])
+                    .map(|x| s.scale = x),
+                "aspect" => pick(
+                    v,
+                    &[
+                        ("4:3", Aspect::Tv),
+                        ("tv", Aspect::Tv),
+                        ("square", Aspect::Square),
+                    ],
+                )
+                .map(|x| s.aspect = x),
+                "filter" => pick(
+                    v,
+                    &[("nearest", Filter::Nearest), ("linear", Filter::Linear)],
+                )
+                .map(|x| s.filter = x),
+                "region" => pick(
+                    v,
+                    &[
+                        ("auto", RegionSetting::Auto),
+                        ("japan", RegionSetting::Japan),
+                        ("jp", RegionSetting::Japan),
+                        ("usa", RegionSetting::Usa),
+                        ("us", RegionSetting::Usa),
+                    ],
+                )
+                .map(|x| s.region = x),
+                "multitap" => bool_value.map(|b| s.multitap = b),
+                "backup_ram" => bool_value.map(|b| s.backup_ram = b),
+                _ => {
+                    warnings.push(format!("line {}: unknown setting `{key}`", n + 1));
+                    continue;
+                }
+            };
+            if ok.is_none() {
+                warnings.push(format!("line {}: bad value `{value}` for `{key}`", n + 1));
+            }
+        }
+        (s, warnings)
+    }
+}
+
+/// The option whose name matches `value`.
+fn pick<T: Copy>(value: &str, options: &[(&str, T)]) -> Option<T> {
+    options
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|&(_, v)| v)
+}
+
+/// The data directory (created on demand by the callers that write to it).
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SGX_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/supergrafx")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(home)
+            .join("supergrafx")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("supergrafx")
+    }
+}
+
+/// Loads `settings.txt` from the data directory, creating it with the
+/// commented defaults if it does not exist.
+pub fn load_settings(dir: &Path) -> Settings {
+    let path = dir.join("settings.txt");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(&path, DEFAULT_SETTINGS);
+            DEFAULT_SETTINGS.to_string()
+        }
+    };
+    let (settings, warnings) = Settings::parse(&text);
+    for w in warnings {
+        eprintln!("{}: {w}", path.display());
+    }
+    settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_file_parses_to_defaults() {
+        let (s, warnings) = Settings::parse(DEFAULT_SETTINGS);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn parses_values_and_reports_problems() {
+        let (s, warnings) = Settings::parse(
+            "scale = integer\nfilter=LINEAR # smooth\nmultitap = yes\nregion = usa\nbogus = 1\naspect = wide\n",
+        );
+        assert_eq!(s.scale, Scale::Integer);
+        assert_eq!(s.filter, Filter::Linear);
+        assert!(s.multitap);
+        assert_eq!(s.region, RegionSetting::Usa);
+        assert_eq!(s.aspect, Aspect::Tv, "bad value keeps the default");
+        assert_eq!(warnings.len(), 2);
+    }
+}

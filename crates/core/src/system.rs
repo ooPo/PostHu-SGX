@@ -5,6 +5,7 @@
 //! CD-ROM unit) and the CPU borrows it mutably for each access. The timer and
 //! interrupt controller are inside the HuC6280 and live in [`Cpu`].
 
+use crate::bram::BackupRam;
 use crate::cart::{Cartridge, Model};
 use crate::cpu::{self, Cpu};
 use crate::frame::Frame;
@@ -24,6 +25,34 @@ pub const MASTER_PER_FRAME: u32 = MASTER_PER_LINE * LINES_PER_FRAME;
 pub const FIRST_VISIBLE_LINE: u32 = 20;
 pub const VISIBLE_LINES: u32 = 240;
 
+/// Save state header: magic, then format version and card CRC-32.
+const STATE_MAGIC: [u8; 4] = *b"SGXS";
+/// Bumped whenever the saved machine layout changes.
+const STATE_VERSION: u32 = 1;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StateError {
+    NotAState,
+    /// Made by a different (incompatible) version of the emulator.
+    Version(u32),
+    /// Made with a different card.
+    OtherCard,
+    Corrupt,
+}
+
+impl std::fmt::Display for StateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StateError::NotAState => f.write_str("not a save state"),
+            StateError::Version(v) => write!(f, "save state format {v} is not supported"),
+            StateError::OtherCard => f.write_str("save state is for a different game"),
+            StateError::Corrupt => f.write_str("save state is damaged"),
+        }
+    }
+}
+
+impl std::error::Error for StateError {}
+
 /// Work RAM size: 8 KiB on PC Engine, 32 KiB on SuperGrafx.
 pub fn work_ram_size(model: Model) -> usize {
     match model {
@@ -39,6 +68,7 @@ pub fn work_ram_size(model: Model) -> usize {
 /// | $00-$7F   | HuCard ROM                                     |
 /// | $F8-$FB   | Work RAM (PC Engine: 8 KiB mirrored ×4)        |
 /// | $FF       | I/O page: VDC, VCE, PSG, timer, I/O port, IRQ  |
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bus {
     pub cart: Cartridge,
     pub ram: Vec<u8>,
@@ -49,10 +79,14 @@ pub struct Bus {
     pub vce: Vce,
     pub joypad: Joypad,
     pub psg: Psg,
+    /// Backup RAM at bank $F7 (present unless removed with
+    /// [`System::set_backup_ram_present`]).
+    pub bram: Option<BackupRam>,
     // A later milestone adds the CD-ROM unit.
 }
 
 /// The SuperGrafx's extra video hardware.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SuperGrafxVideo {
     pub vdc2: Vdc,
     pub vpc: Vpc,
@@ -66,6 +100,8 @@ enum IoTarget {
     Vce(u8),
     Psg(u8),
     Joypad,
+    /// CD-ROM interface registers ($1800-$1BFF).
+    Cd(u16),
     None,
 }
 
@@ -85,6 +121,7 @@ impl Bus {
             vce: Vce::new(),
             joypad,
             psg: Psg::new(),
+            bram: Some(BackupRam::new()),
         }
     }
 
@@ -108,6 +145,7 @@ impl Bus {
             0x0400..=0x07FF => IoTarget::Vce(offset as u8 & 7),
             0x0800..=0x0BFF => IoTarget::Psg(offset as u8 & 0x0F),
             0x1000..=0x13FF => IoTarget::Joypad,
+            0x1800..=0x1BFF => IoTarget::Cd(offset),
             _ => IoTarget::None,
         }
     }
@@ -118,6 +156,7 @@ impl Bus {
         let offset = (addr & 0x1FFF) as u16;
         match bank {
             0x00..=0x7F => self.cart.read(bank, offset),
+            0xF7 => self.bram.as_ref().map_or(0xFF, |b| b.read(offset)),
             0xF8..=0xFB => self.ram[self.ram_index(bank, offset)],
             _ => 0xFF,
         }
@@ -135,6 +174,7 @@ impl cpu::Bus for Bus {
             IoTarget::Vpc(reg) => self.sgx.as_ref().map_or(0xFF, |s| s.vpc.read(reg)),
             IoTarget::Vce(reg) => self.vce.read(reg),
             IoTarget::Joypad => self.joypad.read(),
+            IoTarget::Cd(offset) => self.bram.as_mut().map_or(0xFF, |b| b.read_control(offset)),
             // The PSG is write-only (the CPU answers these reads itself).
             IoTarget::Psg(_) | IoTarget::None => 0xFF,
         }
@@ -144,6 +184,11 @@ impl cpu::Bus for Bus {
         let bank = (addr >> 13) as u8;
         match bank {
             0x00..=0x7F => self.cart.write(bank, (addr & 0x1FFF) as u16, value),
+            0xF7 => {
+                if let Some(b) = &mut self.bram {
+                    b.write((addr & 0x1FFF) as u16, value);
+                }
+            }
             0xF8..=0xFB => {
                 let i = self.ram_index(bank, (addr & 0x1FFF) as u16);
                 self.ram[i] = value;
@@ -163,6 +208,11 @@ impl cpu::Bus for Bus {
                 IoTarget::Vce(reg) => self.vce.write(reg, value),
                 IoTarget::Psg(reg) => self.psg.write(reg, value),
                 IoTarget::Joypad => self.joypad.write(value),
+                IoTarget::Cd(offset) => {
+                    if let Some(b) = &mut self.bram {
+                        b.write_control(offset, value);
+                    }
+                }
                 IoTarget::None => {}
             },
             _ => {}
@@ -183,6 +233,7 @@ impl cpu::Bus for Bus {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct System {
     cpu: Cpu,
     bus: Bus,
@@ -194,7 +245,9 @@ pub struct System {
     line_drawn: bool,
     /// Master cycles into the current line at which its display starts.
     draw_at: u32,
+    #[serde(skip)]
     line_buffer: Vec<u16>,
+    #[serde(skip)]
     layers: [Vec<Layers>; 2],
 }
 
@@ -251,6 +304,77 @@ impl System {
     /// Attaches or removes the five-player multitap (not attached by default).
     pub fn set_multitap(&mut self, attached: bool) {
         self.bus.joypad.set_multitap(attached);
+    }
+
+    /// Presses the reset button: the machine restarts with the same card,
+    /// keeping the backup RAM and the controller setup.
+    pub fn reset(&mut self) {
+        let cart = self.bus.cart.clone();
+        let bram = self.bus.bram.take();
+        let multitap = self.bus.joypad.multitap();
+        *self = System::new(cart);
+        self.bus.bram = bram;
+        self.bus.joypad.set_multitap(multitap);
+    }
+
+    /// The loaded card.
+    pub fn cartridge(&self) -> &Cartridge {
+        &self.bus.cart
+    }
+
+    /// Captures the whole machine. The card ROM is not included, so a state
+    /// can only be restored with the same card loaded (checked by CRC).
+    pub fn save_state(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(160 * 1024);
+        out.extend(STATE_MAGIC);
+        out.extend(STATE_VERSION.to_le_bytes());
+        out.extend(self.bus.cart.crc32().to_le_bytes());
+        bincode::serialize_into(&mut out, self).expect("machine state serialises");
+        out
+    }
+
+    /// Restores a state made by [`System::save_state`] for the same card.
+    /// Audio not yet collected is discarded; the picture updates on the
+    /// next frame.
+    pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
+        let header = STATE_MAGIC.len() + 8;
+        if data.len() < header || data[..4] != STATE_MAGIC {
+            return Err(StateError::NotAState);
+        }
+        let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        if version != STATE_VERSION {
+            return Err(StateError::Version(version));
+        }
+        let crc = u32::from_le_bytes(data[8..12].try_into().unwrap());
+        if crc != self.bus.cart.crc32() {
+            return Err(StateError::OtherCard);
+        }
+        let mut restored: System =
+            bincode::deserialize(&data[header..]).map_err(|_| StateError::Corrupt)?;
+        restored.bus.cart.attach_rom_from(&self.bus.cart);
+        restored.bus.vce.rebuild_rgb();
+        let (width, height) = (restored.frame.width(), restored.frame.height());
+        restored.frame = std::mem::take(&mut self.frame);
+        restored.frame.resize(width, height);
+        *self = restored;
+        Ok(())
+    }
+
+    /// The backup RAM, if present (for saving to disk).
+    pub fn backup_ram(&self) -> Option<&BackupRam> {
+        self.bus.bram.as_ref()
+    }
+
+    pub fn backup_ram_mut(&mut self) -> Option<&mut BackupRam> {
+        self.bus.bram.as_mut()
+    }
+
+    /// Adds or removes the backup RAM unit (present by default, as on a Duo
+    /// or with a Tennokoe; some games behave differently without one).
+    pub fn set_backup_ram_present(&mut self, present: bool) {
+        if present != self.bus.bram.is_some() {
+            self.bus.bram = present.then(BackupRam::new);
+        }
     }
 
     /// Reads a logical address through the current MPRs, without side effects.
@@ -524,6 +648,82 @@ mod tests {
             (audio.len() as f64 - expected).abs() < 4.0,
             "{}",
             audio.len()
+        );
+    }
+
+    /// A small program: count frames in RAM from a vblank interrupt and
+    /// write a moving tone to the PSG, so state shows up in several chips.
+    fn busy_cart() -> Cartridge {
+        let mut rom = vec![0xEA; 0x2000];
+        let code: &[u8] = &[
+            0x78, 0xD4, // SEI; CSH
+            0xA9, 0xFF, 0x53, 0x01, // LDA #$FF; TAM #1
+            0xA9, 0xF8, 0x53, 0x02, // LDA #$F8; TAM #2
+            0x03, 0x05, 0x13, 0x08, 0x23, 0x00, // CR = vblank irq
+            0x9C, 0x02, 0x14, // STZ $1402
+            0x58, // CLI
+            0x80, 0xFE, // BRA *
+        ];
+        rom[..code.len()].copy_from_slice(code);
+        // IRQ1 handler at $E100: read status, INC $2000, write PSG, RTI.
+        let handler: &[u8] = &[
+            0xAD, 0x00, 0x00, 0xEE, 0x00, 0x20, 0xAD, 0x00, 0x20, 0x8D, 0x02, 0x08, 0x40,
+        ];
+        rom[0x100..0x100 + handler.len()].copy_from_slice(handler);
+        rom[0x1FF8..0x1FFA].copy_from_slice(&[0x00, 0xE1]);
+        rom[0x1FFE..0x2000].copy_from_slice(&[0x00, 0xE0]);
+        Cartridge::from_bytes(rom, Model::PcEngine).unwrap()
+    }
+
+    #[test]
+    fn save_state_round_trip_continues_identically() {
+        let mut a = System::new(busy_cart());
+        for _ in 0..10 {
+            a.run_frame();
+        }
+        assert_eq!(a.bus().ram[0], 10, "the test program counts frames");
+        let state = a.save_state();
+
+        let mut b = System::new(busy_cart());
+        b.load_state(&state).unwrap();
+        for _ in 0..20 {
+            a.run_frame();
+            b.run_frame();
+        }
+        assert_eq!(a.bus().ram, b.bus().ram);
+        assert_eq!(a.cpu().master_cycles(), b.cpu().master_cycles());
+        assert_eq!(a.frame().hash(), b.frame().hash());
+        let (mut audio_a, mut audio_b) = (Vec::new(), Vec::new());
+        a.drain_audio(&mut audio_a);
+        b.drain_audio(&mut audio_b);
+        let n = audio_a.len().min(audio_b.len()).min(1000);
+        assert_eq!(audio_a[audio_a.len() - n..], audio_b[audio_b.len() - n..]);
+    }
+
+    #[test]
+    fn reset_restarts_but_keeps_backup_ram() {
+        let mut system = System::new(busy_cart());
+        system.backup_ram_mut().unwrap().load(b"HUBMsaved");
+        for _ in 0..5 {
+            system.run_frame();
+        }
+        system.reset();
+        assert_eq!(system.bus().ram[0], 0, "work RAM cleared");
+        assert_eq!(system.frame_count(), 0);
+        assert_eq!(&system.backup_ram().unwrap().data()[..9], b"HUBMsaved");
+    }
+
+    #[test]
+    fn save_state_rejects_other_cards_and_garbage() {
+        let a = System::new(busy_cart());
+        let state = a.save_state();
+        let mut other = System::new(cart(Model::PcEngine));
+        assert_eq!(other.load_state(&state), Err(StateError::OtherCard));
+        assert_eq!(other.load_state(b"nonsense"), Err(StateError::NotAState));
+        let mut b = System::new(busy_cart());
+        assert_eq!(
+            b.load_state(&state[..state.len() / 2]),
+            Err(StateError::Corrupt)
         );
     }
 

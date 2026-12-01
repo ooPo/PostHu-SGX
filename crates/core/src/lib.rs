@@ -5,10 +5,12 @@
 //!
 //! Written from public hardware documentation only; see `docs/REFERENCES.md`.
 
+pub mod bram;
 pub mod cart;
 pub mod cpu;
 pub mod frame;
 pub mod joypad;
+pub mod png;
 pub mod psg;
 pub mod system;
 pub mod vce;
@@ -17,4 +19,4 @@ pub mod vpc;
 
 pub use cart::{Cartridge, Model, Region};
 pub use frame::Frame;
-pub use system::System;
+pub use system::{StateError, System};
