@@ -405,6 +405,10 @@ impl CdUnit {
     }
 
     fn enter_status(&mut self, status: u8) {
+        // An ADPCM DMA ends with the transfer: $180B reads clear again.
+        // (Garou Densetsu Special polls bit 0 for this; the BIOS clears
+        // the register itself after waiting for DONE.)
+        self.adpcm_dma = 0;
         self.phase = Phase::Status;
         self.status_byte = status;
         self.drive_data = status;
@@ -873,7 +877,7 @@ mod tests {
         cd.write(0x0B, 0x02);
         wait(&mut cd, 10);
         assert_eq!(cd.read(0x03) & irq::DONE, irq::DONE, "transfer complete");
-        cd.write(0x0B, 0x00);
+        assert_eq!(cd.read(0x0B), 0x00, "DMA register clears at the end");
         assert_eq!(finish(&mut cd), 0);
         // Read ADPCM RAM back from address 0 the way the BIOS does: a dummy
         // read with bit 3 set and another after clearing it.

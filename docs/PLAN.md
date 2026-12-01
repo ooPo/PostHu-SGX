@@ -44,7 +44,9 @@
    via `posthu-tool dump` (palette, VRAM tiles and sprite patterns, BG map, SAT).
 8. **CD-ROM²** ✅ CD images (cue/bin), the CD interface and drive, CD audio,
    ADPCM, 64 KiB CD RAM, Super System Card RAM; System Card 1.0-3.0 (user
-   supplied). 8 of 9 test discs run; the ninth needs the Arcade Card.
+   supplied). 8 of 9 test discs run; the ninth needed the Arcade Card.
 9. **CHD images** ✅ through the `chd` crate; byte-identical to the cue
    versions of the test discs.
-10. **Next:** Arcade Card; a CD sweep.
+10. **Arcade Card and 6-button pad** ✅ All 9 test discs run; PadTest
+    recognises the Avenue Pad 6.
+11. **Next:** CI; a CD sweep; accuracy follow-ups.

@@ -8,19 +8,29 @@
 //! With a multitap, setting CLR selects pad 1 and every rising edge of SEL
 //! (with CLR low) moves to the next pad. Past the fifth pad the data lines
 //! read low.
+//!
+//! A 6-button pad (Avenue Pad 6) switches between two states on each rising
+//! edge of CLR: the normal one, and one where the direction nibble reads all
+//! low (which is how games detect the pad) and the button nibble carries
+//! III, IV, V and VI.
 
 use crate::cart::Region;
 
 /// Button bits for [`Joypad::set_pad`].
 pub mod buttons {
-    pub const I: u8 = 0x01;
-    pub const II: u8 = 0x02;
-    pub const SELECT: u8 = 0x04;
-    pub const RUN: u8 = 0x08;
-    pub const UP: u8 = 0x10;
-    pub const RIGHT: u8 = 0x20;
-    pub const DOWN: u8 = 0x40;
-    pub const LEFT: u8 = 0x80;
+    pub const I: u16 = 0x001;
+    pub const II: u16 = 0x002;
+    pub const SELECT: u16 = 0x004;
+    pub const RUN: u16 = 0x008;
+    pub const UP: u16 = 0x010;
+    pub const RIGHT: u16 = 0x020;
+    pub const DOWN: u16 = 0x040;
+    pub const LEFT: u16 = 0x080;
+    /// The extra buttons of a 6-button pad.
+    pub const III: u16 = 0x100;
+    pub const IV: u16 = 0x200;
+    pub const V: u16 = 0x400;
+    pub const VI: u16 = 0x800;
 }
 
 /// Pads a multitap accepts.
@@ -37,7 +47,12 @@ const UNUSED: u8 = 0x30;
 pub struct Joypad {
     region: Region,
     multitap: bool,
-    pads: [u8; MULTITAP_PORTS],
+    pads: [u16; MULTITAP_PORTS],
+    /// The pads are 6-button pads, and which of their two states shows.
+    #[serde(default)]
+    six_button: bool,
+    #[serde(default)]
+    extra_state: bool,
     /// Pad the multitap currently routes to the port.
     selected: usize,
     sel: bool,
@@ -57,6 +72,8 @@ impl Joypad {
             region,
             multitap: false,
             pads: [0; MULTITAP_PORTS],
+            six_button: false,
+            extra_state: false,
             selected: 0,
             sel: false,
             clr: false,
@@ -78,7 +95,17 @@ impl Joypad {
     }
 
     /// Sets the pressed buttons of pad `index` (0-4); see [`buttons`].
-    pub fn set_pad(&mut self, index: usize, pressed: u8) {
+    /// Makes the pads 6-button pads (or 2-button ones again).
+    pub fn set_six_button(&mut self, enabled: bool) {
+        self.six_button = enabled;
+        self.extra_state = false;
+    }
+
+    pub fn six_button(&self) -> bool {
+        self.six_button
+    }
+
+    pub fn set_pad(&mut self, index: usize, pressed: u16) {
         self.pads[index] = pressed;
     }
 
@@ -91,8 +118,10 @@ impl Joypad {
         let nibble = match pad {
             _ if self.clr => 0,
             None => 0,
-            Some(&p) if self.sel => !(p >> 4) & 0x0F,
-            Some(&p) => !p & 0x0F,
+            Some(_) if self.six_button && self.extra_state && self.sel => 0,
+            Some(&p) if self.six_button && self.extra_state => !(p >> 8) as u8 & 0x0F,
+            Some(&p) if self.sel => !(p >> 4) as u8 & 0x0F,
+            Some(&p) => !p as u8 & 0x0F,
         };
         let region = if self.region == Region::Japan {
             REGION_JAPAN
@@ -106,6 +135,9 @@ impl Joypad {
     pub fn write(&mut self, value: u8) {
         let sel = value & 1 != 0;
         let clr = value & 2 != 0;
+        if clr && !self.clr && self.six_button {
+            self.extra_state = !self.extra_state;
+        }
         if self.multitap {
             if clr {
                 self.selected = 0;
@@ -172,14 +204,34 @@ mod tests {
         pad.set_pad(4, buttons::RUN | buttons::DOWN);
         let raw = read_all(&mut pad, 6);
         // Active low: 0xFF means nothing pressed.
-        assert_eq!(raw[0], !buttons::I);
+        assert_eq!(raw[0], !buttons::I as u8);
         assert_eq!(raw[1], 0xFF);
-        assert_eq!(raw[2], !buttons::UP);
+        assert_eq!(raw[2], !buttons::UP as u8);
         assert_eq!(raw[3], 0xFF);
-        assert_eq!(raw[4], !(buttons::RUN | buttons::DOWN));
+        assert_eq!(raw[4], !(buttons::RUN | buttons::DOWN) as u8);
         assert_eq!(raw[5], 0x00, "past the fifth pad the lines read low");
 
         // A new CLR pulse starts again at pad 1.
-        assert_eq!(read_all(&mut pad, 1)[0], !buttons::I);
+        assert_eq!(read_all(&mut pad, 1)[0], !buttons::I as u8);
+    }
+
+    #[test]
+    fn six_button_pad_alternates_on_clr() {
+        let mut pad = Joypad::new(Region::Japan);
+        pad.set_six_button(true);
+        pad.set_pad(0, buttons::I | buttons::LEFT | buttons::III | buttons::VI);
+        // First read cycle (one CLR pulse): the extra state.
+        let extra = read_all(&mut pad, 1)[0];
+        assert_eq!(extra >> 4, 0x0, "directions all low identify the pad");
+        assert_eq!(extra & 0x0F, !0x09u8 & 0x0F, "III and VI pressed");
+        // Next cycle: the normal state.
+        let normal = read_all(&mut pad, 1)[0];
+        assert_eq!(normal, !(buttons::I | buttons::LEFT) as u8);
+        // A 2-button pad never shows the extra state.
+        pad.set_six_button(false);
+        assert_eq!(
+            read_all(&mut pad, 1)[0],
+            !(buttons::I | buttons::LEFT) as u8
+        );
     }
 }

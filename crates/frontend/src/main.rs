@@ -9,6 +9,8 @@
 //! Pad (keyboard): arrow keys, X = I, Z = II, Right Shift or Backspace =
 //! Select, Enter = Run. A connected gamepad also works: d-pad or left stick,
 //! East (B/○) = I, South (A/×) = II, Back = Select, Start = Run.
+//! With a 6-button pad (setting `six_button`), III-VI are A, S, D, F on the
+//! keyboard and West, North and the two shoulder buttons on a gamepad.
 //!
 //! Keys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, F3 reset, F2 screenshot, F6 scale mode,
@@ -120,7 +122,7 @@ impl Audio {
 
 // --- input ----------------------------------------------------------------------
 
-const KEY_MAP: [(Scancode, u8); 9] = [
+const KEY_MAP: [(Scancode, u16); 13] = [
     (Scancode::Up, buttons::UP),
     (Scancode::Down, buttons::DOWN),
     (Scancode::Left, buttons::LEFT),
@@ -130,9 +132,13 @@ const KEY_MAP: [(Scancode, u8); 9] = [
     (Scancode::RShift, buttons::SELECT),
     (Scancode::Backspace, buttons::SELECT),
     (Scancode::Return, buttons::RUN),
+    (Scancode::A, buttons::III),
+    (Scancode::S, buttons::IV),
+    (Scancode::D, buttons::V),
+    (Scancode::F, buttons::VI),
 ];
 
-const PAD_MAP: [(Button, u8); 8] = [
+const PAD_MAP: [(Button, u16); 12] = [
     (Button::DPadUp, buttons::UP),
     (Button::DPadDown, buttons::DOWN),
     (Button::DPadLeft, buttons::LEFT),
@@ -141,16 +147,20 @@ const PAD_MAP: [(Button, u8); 8] = [
     (Button::South, buttons::II),
     (Button::Back, buttons::SELECT),
     (Button::Start, buttons::RUN),
+    (Button::West, buttons::III),
+    (Button::North, buttons::IV),
+    (Button::LeftShoulder, buttons::V),
+    (Button::RightShoulder, buttons::VI),
 ];
 
-fn keyboard_buttons(keys: &KeyboardState) -> u8 {
+fn keyboard_buttons(keys: &KeyboardState) -> u16 {
     KEY_MAP
         .iter()
         .filter(|(key, _)| keys.is_scancode_pressed(*key))
         .fold(0, |pressed, (_, button)| pressed | button)
 }
 
-fn gamepad_buttons(pad: &Gamepad) -> u8 {
+fn gamepad_buttons(pad: &Gamepad) -> u16 {
     let mut pressed = PAD_MAP
         .iter()
         .filter(|(b, _)| pad.button(*b))
@@ -201,6 +211,10 @@ impl Session {
             System::new(cart)
         };
         system.set_multitap(settings.multitap);
+        system.set_six_button(settings.six_button);
+        if system.bus().cd.is_some() && settings.arcade_card {
+            system.attach_arcade_card();
+        }
         system.set_backup_ram_present(settings.backup_ram);
         let name = path
             .file_stem()

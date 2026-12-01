@@ -32,7 +32,7 @@ minute with Run pressed periodically:
 | Beyond Shadowgate (USA) | Gameplay |
 | Bonk III - Bonk's Big Adventure (USA) | Gameplay |
 | The Dynastic Hero (USA) | Title (after two fixes, see `docs/NOTES.md`) |
-| Garou Densetsu Special (J) | Asks for the Arcade Card (not emulated) |
+| Garou Densetsu Special (J) | Fights (Arcade Card; after the `$180B` fix) |
 | Valis II (J) | Gameplay |
 | Valis III (USA) | Cut-scenes and gameplay |
 | Ys Book I & II (USA) | Intro; its CD audio matches track 21 of the disc |

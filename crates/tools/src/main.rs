@@ -52,8 +52,15 @@ fn load_system(path: &Path) -> Result<System, String> {
 }
 
 /// Applies options from the environment: `POSTHU_MULTITAP=1` attaches the
-/// multitap.
+/// multitap, `POSTHU_SIX_BUTTON=1` makes the pads 6-button pads; CD games
+/// get an Arcade Card unless `POSTHU_ARCADE=0`.
 fn configure(mut system: System) -> System {
+    if std::env::var("POSTHU_SIX_BUTTON").is_ok_and(|v| v == "1") {
+        system.set_six_button(true);
+    }
+    if system.bus().cd.is_some() && std::env::var("POSTHU_ARCADE").map_or(true, |v| v != "0") {
+        system.attach_arcade_card();
+    }
     if std::env::var("POSTHU_MULTITAP").is_ok_and(|v| v == "1") {
         system.set_multitap(true);
     }
@@ -66,7 +73,7 @@ const USAGE: &str = "usage:
   posthu-tool run <file> [frames]
   posthu-tool trace <file> [count] [from-frame] [frame:buttons ...]
   posthu-tool shot <file> <frames> <out.png> [frame:buttons ...]
-    buttons: i ii select run up down left right, joined with +
+    buttons: i ii select run up down left right (iii-vi with a 6-button pad), joined with +
   posthu-tool sheet <frames> <out.png> <file>... [frame:buttons ...]
   posthu-tool vdc <file> <frames>
   posthu-tool dis <file> <hex-addr> [count] [frames]
@@ -312,7 +319,7 @@ fn trace(path: &Path, count: u64, skip: u64, inputs: &[String]) -> Result<(), St
 /// Frames each scripted input is held for.
 const PRESS_FRAMES: u64 = 6;
 
-fn parse_input(spec: &str) -> Result<(u64, u8), String> {
+fn parse_input(spec: &str) -> Result<(u64, u16), String> {
     let (frame, keys) = spec
         .split_once(':')
         .ok_or_else(|| format!("bad input {spec:?}"))?;
@@ -330,18 +337,22 @@ fn parse_input(spec: &str) -> Result<(u64, u8), String> {
             "down" => buttons::DOWN,
             "left" => buttons::LEFT,
             "right" => buttons::RIGHT,
+            "iii" => buttons::III,
+            "iv" => buttons::IV,
+            "v" => buttons::V,
+            "vi" => buttons::VI,
             other => return Err(format!("unknown button {other:?}")),
         };
     }
     Ok((frame, mask))
 }
 
-fn parse_inputs(specs: &[String]) -> Result<Vec<(u64, u8)>, String> {
+fn parse_inputs(specs: &[String]) -> Result<Vec<(u64, u16)>, String> {
     specs.iter().map(|s| parse_input(s)).collect()
 }
 
 /// Buttons held at frame `n` by a script of (start frame, buttons) presses.
-fn held(inputs: &[(u64, u8)], n: u64) -> u8 {
+fn held(inputs: &[(u64, u16)], n: u64) -> u16 {
     inputs
         .iter()
         .filter(|(start, _)| (*start..start + PRESS_FRAMES).contains(&n))

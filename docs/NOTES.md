@@ -96,7 +96,21 @@ in `cdroms/` gives the same track table and the same bytes as its cue sheet.
 | Fader ($180F) | Bit 3 starts a fade (bit 2: 2.5 s, else 6 s) of CD audio, or of ADPCM with bit 1 | From documentation. |
 | Mix levels | CD audio and ADPCM at half scale beside the PSG | By ear on real hardware; not measured. |
 | Errors | Reading past the disc gives status $02 | Sense data is all zero. |
-| Not emulated | Arcade Card; Games Express cards | |
+| `$180B` | Reads 0 again once an ADPCM DMA transfer ends | Garou Densetsu Special polls bit 0; the BIOS clears it itself. |
+| Not emulated | Games Express cards | |
+
+### Arcade Card
+
+2 MiB through four ports at $1A00-$1A3F (also banks $40-$43), a 32-bit
+shift/rotate register at $1AE0-$1AE5, and ID $10/$51 at $1AFE/$1AFF;
+register layout in `arcade.rs`. Attached for CD games by default (setting
+`arcade_card`, `POSTHU_ARCADE=0` in the tools to leave it out).
+
+| Area | Current choice | Doubt |
+|---|---|---|
+| Base wrap | Base is 24 bits, addresses masked to 21 | Upper base bits may not be stored. |
+| Shift amounts | Low nibble, 8-15 meaning right by 16 − n | From memory of the docs; only Garou checked. |
+| Offset add modes | Control bits 5-6: on writing offset low (1), high (2) or register A (3) | Mode 1/2 order unverified. |
 
 ## Audio (PSG): approximations
 
@@ -117,6 +131,11 @@ in `cdroms/` gives the same track table and the same bytes as its cue sheet.
   walks a multitap one port per frame; Youkai Douchuuki then reads past the
   fifth port and resets.
 - Past the fifth pad the multitap returns 0 on the data lines (assumed).
+- 6-button pad (setting `six_button`, `POSTHU_SIX_BUTTON=1`): each rising
+  edge of CLR toggles between the normal state and one where the directions
+  read low and the buttons read III-VI. Chris Covell's PadTest identifies it
+  as an Avenue Pad 6 and shows all six buttons. Off by default, since
+  2-button games can misread the extra state.
 
 ## Cards
 
@@ -130,7 +149,7 @@ in `cdroms/` gives the same track table and the same bytes as its cue sheet.
   writing bit 7 to $1807 unlocks it, reading $1803 locks it. A new one is
   formatted (`HUBM`, end $8800, next free $8010). The rest of the CD
   interface ($1800-$1BFF) reads $FF.
-- Not yet: Arcade Card.
+- Arcade Card: see the CD section.
 
 ## Save states
 

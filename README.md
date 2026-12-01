@@ -48,11 +48,12 @@ authors. The programs themselves are not part of this repository.</sub>
 - **Cards:** all HuCard sizes, including the split 384 KiB layout, the
   Street Fighter II' bank switcher and Populous's on-card RAM.
 - **CD-ROM² and Super CD-ROM²:** `.cue`/`.bin` or compressed `.chd` images
-  with your own System Card; the drive, CD audio, ADPCM voice samples and the
-  Super System Card's extra RAM.
+  with your own System Card; the drive, CD audio, ADPCM voice samples, the
+  Super System Card's extra RAM and the Arcade Card.
 - **Saving:** backup RAM (as on a Duo or with a Tennokoe) saved per game,
   and save states in ten slots per game.
-- **Playing:** keyboard or gamepad, optional five-player multitap, pause,
+- **Playing:** keyboard or gamepad, 2- or 6-button pads, optional
+  five-player multitap, pause,
   reset, 4× fast-forward, screenshots, fullscreen, and fit, integer, 4:3 or
   square-pixel scaling with sharp or smooth filtering.
 - **Compatibility:** in a test collection of 676 unique card images (retail
@@ -63,8 +64,6 @@ authors. The programs themselves are not part of this repository.</sub>
   verifier, and the compatibility sweep with contact sheets.
 - **Clean-room and BSD licensed:** written from documentation, not from
   other emulators' source.
-
-Not yet supported: the Arcade Card (Arcade CD-ROM² games).
 
 ## No game data included
 
@@ -107,6 +106,7 @@ untagged files are checked for a region test in their boot code.
 | I / II | X / Z | East (B / ○) / South (A / ×) |
 | Select | Right Shift or Backspace | Back |
 | Run | Enter | Start |
+| III / IV / V / VI (6-button pad) | A / S / D / F | West / North / L shoulder / R shoulder |
 
 | Key | Action |
 |---|---|

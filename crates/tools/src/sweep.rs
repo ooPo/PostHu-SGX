@@ -62,7 +62,7 @@ struct Outcome {
 }
 
 /// Run and I presses on alternating beats, held for 6 frames each.
-fn scripted_buttons(frame: u64) -> u8 {
+fn scripted_buttons(frame: u64) -> u16 {
     if frame < 240 || frame % 150 >= 6 {
         return 0;
     }

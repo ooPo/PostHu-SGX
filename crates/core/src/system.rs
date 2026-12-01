@@ -5,6 +5,7 @@
 //! CD-ROM unit) and the CPU borrows it mutably for each access. The timer and
 //! interrupt controller are inside the HuC6280 and live in [`Cpu`].
 
+use crate::arcade::ArcadeCard;
 use crate::bram::BackupRam;
 use crate::cart::{Cartridge, Hardware, Model};
 use crate::cd::CdUnit;
@@ -30,7 +31,7 @@ pub const VISIBLE_LINES: u32 = 240;
 /// Save state header: magic, then format version and card CRC-32.
 const STATE_MAGIC: [u8; 4] = *b"SGXS";
 /// Bumped whenever the saved machine layout changes.
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StateError {
@@ -86,6 +87,8 @@ pub struct Bus {
     pub bram: Option<BackupRam>,
     /// The CD-ROM² unit, when attached ([`System::attach_cd`]).
     pub cd: Option<CdUnit>,
+    /// The Arcade Card, when attached ([`System::attach_arcade_card`]).
+    pub arcade: Option<ArcadeCard>,
     // A later milestone adds the CD-ROM unit.
 }
 
@@ -106,6 +109,8 @@ enum IoTarget {
     Joypad,
     /// CD-ROM interface registers ($1800-$1BFF).
     Cd(u16),
+    /// Arcade Card registers ($1A00-$1AFF), when one is attached.
+    Arcade(u8),
     None,
 }
 
@@ -127,6 +132,7 @@ impl Bus {
             psg: Psg::new(),
             bram: Some(BackupRam::new()),
             cd: None,
+            arcade: None,
         }
     }
 
@@ -150,6 +156,7 @@ impl Bus {
             0x0400..=0x07FF => IoTarget::Vce(offset as u8 & 7),
             0x0800..=0x0BFF => IoTarget::Psg(offset as u8 & 0x0F),
             0x1000..=0x13FF => IoTarget::Joypad,
+            0x1A00..=0x1AFF if self.arcade.is_some() => IoTarget::Arcade(offset as u8),
             0x1800..=0x1BFF => IoTarget::Cd(offset),
             _ => IoTarget::None,
         }
@@ -173,7 +180,11 @@ impl Bus {
 
 impl cpu::Bus for Bus {
     fn read(&mut self, addr: u32) -> u8 {
-        if addr >> 13 != 0xFF {
+        let bank = (addr >> 13) as u8;
+        if let (0x40..=0x43, Some(arcade)) = (bank, &mut self.arcade) {
+            return arcade.read_port(usize::from(bank - 0x40));
+        }
+        if bank != 0xFF {
             return self.peek(addr);
         }
         match self.io_target((addr & 0x1FFF) as u16) {
@@ -182,6 +193,7 @@ impl cpu::Bus for Bus {
             IoTarget::Vpc(reg) => self.sgx.as_ref().map_or(0xFF, |s| s.vpc.read(reg)),
             IoTarget::Vce(reg) => self.vce.read(reg),
             IoTarget::Joypad => self.joypad.read(),
+            IoTarget::Arcade(reg) => self.arcade.as_mut().map_or(0xFF, |a| a.read(reg)),
             IoTarget::Cd(offset) => {
                 let bram = self.bram.as_mut().map_or(0xFF, |b| b.read_control(offset));
                 match &mut self.cd {
@@ -197,6 +209,11 @@ impl cpu::Bus for Bus {
     fn write(&mut self, addr: u32, value: u8) {
         let bank = (addr >> 13) as u8;
         match bank {
+            0x40..=0x43 if self.arcade.is_some() => {
+                if let Some(arcade) = &mut self.arcade {
+                    arcade.write_port(usize::from(bank - 0x40), value);
+                }
+            }
             0x00..=0x7F => self.cart.write(bank, (addr & 0x1FFF) as u16, value),
             0xF7 => {
                 if let Some(b) = &mut self.bram {
@@ -227,6 +244,11 @@ impl cpu::Bus for Bus {
                 IoTarget::Vce(reg) => self.vce.write(reg, value),
                 IoTarget::Psg(reg) => self.psg.write(reg, value),
                 IoTarget::Joypad => self.joypad.write(value),
+                IoTarget::Arcade(reg) => {
+                    if let Some(a) = &mut self.arcade {
+                        a.write(reg, value);
+                    }
+                }
                 IoTarget::Cd(offset) => {
                     if let Some(b) = &mut self.bram {
                         b.write_control(offset, value);
@@ -325,8 +347,13 @@ impl System {
 
     /// Sets the buttons held on pad `index` (0 = player 1, up to 4 through
     /// the multitap); see [`crate::joypad::buttons`].
-    pub fn set_pad(&mut self, index: usize, pressed: u8) {
+    pub fn set_pad(&mut self, index: usize, pressed: u16) {
         self.bus.joypad.set_pad(index, pressed);
+    }
+
+    /// Makes the pads 6-button pads (Avenue Pad 6), or 2-button ones.
+    pub fn set_six_button(&mut self, enabled: bool) {
+        self.bus.joypad.set_six_button(enabled);
     }
 
     /// Attaches or removes the five-player multitap (not attached by default).
@@ -340,10 +367,16 @@ impl System {
         let cart = self.bus.cart.clone();
         let bram = self.bus.bram.take();
         let multitap = self.bus.joypad.multitap();
+        let six_button = self.bus.joypad.six_button();
         let mut old_cd = self.bus.cd.take();
+        let arcade = self.bus.arcade.is_some();
         *self = System::new(cart);
+        if arcade {
+            self.attach_arcade_card();
+        }
         self.bus.bram = bram;
         self.bus.joypad.set_multitap(multitap);
+        self.bus.joypad.set_six_button(six_button);
         if let Some(old) = &mut old_cd {
             self.attach_cd(None);
             if let Some(cd) = &mut self.bus.cd {
@@ -560,6 +593,11 @@ impl System {
         let mut system = System::new(cart);
         system.attach_cd(Some(disc));
         Ok(system)
+    }
+
+    /// Attaches an Arcade Card (2 MiB of RAM for Arcade CD-ROM² games).
+    pub fn attach_arcade_card(&mut self) {
+        self.bus.arcade = Some(ArcadeCard::new());
     }
 
     /// Attaches a CD-ROM² unit with `disc` in it. The card should be a

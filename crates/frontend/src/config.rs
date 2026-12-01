@@ -38,6 +38,13 @@ multitap = false
 # Backup RAM (Tennokoe / CD-ROM / Duo), saved per game.
 backup_ram = true
 
+# 6-button pads (Avenue Pad 6) for games that support them, such as Street
+# Fighter II'. Leave off for other games: they can misread the extra buttons.
+six_button = false
+
+# Arcade Card for CD games (needed by Arcade CD-ROM² games).
+arcade_card = true
+
 # System Card images for CD-ROM² games (.cue/.chd). Use a Super System Card
 # (version 3.0) to play Super CD-ROM² games too. system_card_us, if set, is
 # used for discs tagged (USA). Paths may be relative to this folder.
@@ -78,6 +85,8 @@ pub struct Settings {
     pub region: RegionSetting,
     pub multitap: bool,
     pub backup_ram: bool,
+    pub six_button: bool,
+    pub arcade_card: bool,
     pub system_card: Option<PathBuf>,
     pub system_card_us: Option<PathBuf>,
 }
@@ -91,6 +100,8 @@ impl Default for Settings {
             region: RegionSetting::Auto,
             multitap: false,
             backup_ram: true,
+            six_button: false,
+            arcade_card: true,
             system_card: None,
             system_card_us: None,
         }
@@ -173,6 +184,8 @@ impl Settings {
                 .map(|x| s.region = x),
                 "multitap" => bool_value.map(|b| s.multitap = b),
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
+                "six_button" => bool_value.map(|b| s.six_button = b),
+                "arcade_card" => bool_value.map(|b| s.arcade_card = b),
                 "system_card" => {
                     s.system_card = Some(PathBuf::from(raw_value));
                     Some(())

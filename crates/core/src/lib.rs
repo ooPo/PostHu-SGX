@@ -6,6 +6,7 @@
 //! Written from public hardware documentation only; see `docs/REFERENCES.md`.
 
 pub mod adpcm;
+pub mod arcade;
 pub mod bram;
 pub mod cart;
 pub mod cd;
