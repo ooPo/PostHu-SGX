@@ -2,7 +2,7 @@
 
 A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
 
-**Status:** milestone 2 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 games
+**Status:** milestone 3 of [docs/PLAN.md](docs/PLAN.md). Most PC Engine / TurboGrafx-16 games
 boot and play with graphics. No sound yet; SuperGrafx games show only their first video layer.
 
 ## No game data included
@@ -39,7 +39,8 @@ cargo run --release -p sgx-frontend -- path/to/game.pce
 | Select | Right Shift or Backspace |
 | Run | Enter |
 
-Esc quits; drop a file on the window to load it.
+A five-player multitap is attached, with the keyboard as pad 1. Esc quits;
+drop a file on the window to load it.
 
 ### Tools
 
@@ -47,10 +48,13 @@ Esc quits; drop a file on the window to load it.
 cargo run -p sgx-tools -- info game.pce        # what the loader sees
 cargo run -p sgx-tools -- scan roms/           # load every image in a folder
 cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
-cargo run -p sgx-tools -- trace game.pce 200   # CPU instruction trace from reset
+cargo run -p sgx-tools -- trace game.pce 200 600 300:run   # 200 instructions from frame 600
+cargo run -p sgx-tools -- vdc game.pce 600     # VDC registers after 600 frames
 cargo run -p sgx-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
 cargo run -p sgx-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
 ```
+
+`SGX_MULTITAP=0` runs the tools with a single pad instead of the multitap.
 
 ## Tests
 

@@ -3,14 +3,15 @@
 use super::{Bus, Cpu, VEC_IRQ2_BRK, flags::*};
 
 /// Base CPU cycles per opcode. Additional cycles are added for taken branches
-/// (+2), decimal-mode ADC/SBC (+1), T-mode ALU operations (+3) and block
-/// transfers (+6 per byte). Unused opcodes execute as 2-cycle NOPs.
+/// (+2), decimal-mode ADC/SBC (+1), T-mode ALU operations (+3), block
+/// transfers (+6 per byte) and, at high speed, each VDC/VCE access (+1; so
+/// ST0/ST1/ST2 take 4 + 1). Unused opcodes execute as 2-cycle NOPs.
 #[rustfmt::skip]
 pub(super) const CYCLES: [u8; 256] = [
 //  0   1   2   3   4   5   6   7   8   9   A   B   C   D   E   F
-    8,  7,  3,  5,  6,  4,  6,  7,  3,  2,  2,  2,  7,  5,  7,  6, // 0
-    2,  7,  7,  5,  6,  4,  6,  7,  2,  5,  2,  2,  7,  5,  7,  6, // 1
-    7,  7,  3,  5,  4,  4,  6,  7,  4,  2,  2,  2,  5,  5,  7,  6, // 2
+    8,  7,  3,  4,  6,  4,  6,  7,  3,  2,  2,  2,  7,  5,  7,  6, // 0
+    2,  7,  7,  4,  6,  4,  6,  7,  2,  5,  2,  2,  7,  5,  7,  6, // 1
+    7,  7,  3,  4,  4,  4,  6,  7,  4,  2,  2,  2,  5,  5,  7,  6, // 2
     2,  7,  7,  2,  4,  4,  6,  7,  2,  5,  2,  2,  5,  5,  7,  6, // 3
     7,  7,  3,  4,  8,  4,  6,  7,  3,  2,  2,  2,  4,  5,  7,  6, // 4
     2,  7,  7,  5,  3,  4,  6,  7,  2,  5,  3,  2,  2,  5,  7,  6, // 5

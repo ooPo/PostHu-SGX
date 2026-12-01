@@ -90,6 +90,9 @@ pub struct Cpu {
     timer_irq: bool,
     /// Interrupt disable mask ($1402).
     irq_disable: u8,
+    /// The I flag as seen by the interrupt poll (lags I by one instruction
+    /// after CLI, SEI and PLP).
+    irq_masked: bool,
     /// Last value written to (or read from) the internal I/O registers. Reads
     /// of write-only or partly-defined bits return it.
     io_buffer: u8,
@@ -123,6 +126,7 @@ impl Cpu {
             timer: Timer::default(),
             timer_irq: false,
             irq_disable: 0,
+            irq_masked: true,
             io_buffer: 0,
             extra_cycles: 0,
             master_cycles: 0,
@@ -136,6 +140,7 @@ impl Cpu {
     pub fn reset<B: Bus>(&mut self, bus: &mut B) {
         self.mpr[7] = 0;
         self.p = flags::I;
+        self.irq_masked = true;
         self.high_speed = false;
         self.timer = Timer::default();
         self.timer_irq = false;
@@ -169,7 +174,16 @@ impl Cpu {
             // T applies to exactly one instruction; SET re-arms it.
             let t = self.p & flags::T != 0;
             self.p &= !flags::T;
+            let i_before = self.p & flags::I != 0;
             self.execute(bus, opcode, t);
+            // Interrupts are polled during an instruction's last cycle. CLI,
+            // SEI and PLP change I after that poll, so the next instruction
+            // still runs under the old setting; everything else (including
+            // RTI) takes effect immediately.
+            self.irq_masked = match opcode {
+                0x58 | 0x78 | 0x28 => i_before,
+                _ => self.p & flags::I != 0,
+            };
             u32::from(execute::CYCLES[usize::from(opcode)])
         } + self.extra_cycles;
 
@@ -192,7 +206,7 @@ impl Cpu {
     }
 
     fn pending_interrupt<B: Bus>(&self, bus: &mut B) -> Option<u16> {
-        if self.p & flags::I != 0 {
+        if self.irq_masked {
             return None;
         }
         let active = self.requested_irqs(bus) & !self.irq_disable;
@@ -216,6 +230,7 @@ impl Cpu {
         let pushed = if brk { self.p | flags::B } else { self.p };
         self.push(bus, pushed);
         self.p = (self.p | flags::I) & !(flags::D | flags::T);
+        self.irq_masked = true;
         self.pc = self.read16(bus, vector);
     }
 
@@ -239,10 +254,20 @@ impl Cpu {
 
     // --- memory -------------------------------------------------------------
 
+    /// At high speed the VDC and VCE ($0000-$07FF of the I/O page) cannot
+    /// keep up with the CPU, which waits one extra cycle per access.
+    #[inline]
+    fn video_wait(&mut self, addr: u32) {
+        if self.high_speed && addr & 0x1FFF < 0x0800 {
+            self.extra_cycles += 1;
+        }
+    }
+
     fn read_physical<B: Bus>(&mut self, bus: &mut B, addr: u32) -> u8 {
         if addr < IO_PAGE {
             return bus.read(addr);
         }
+        self.video_wait(addr);
         let value = match addr & 0x1FFF {
             // PSG registers are write-only.
             0x0800..=0x0BFF => return self.io_buffer,
@@ -263,6 +288,7 @@ impl Cpu {
         if addr < IO_PAGE {
             return bus.write(addr, value);
         }
+        self.video_wait(addr);
         let offset = addr & 0x1FFF;
         if (0x0800..0x1800).contains(&offset) {
             self.io_buffer = value;

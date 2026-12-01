@@ -175,6 +175,23 @@ fn st0_st1_st2_write_vdc_ports() {
 }
 
 #[test]
+fn video_access_costs_a_wait_cycle_at_high_speed() {
+    // ST0 #$05; LDA $0000 (VDC, MPR0 = I/O page); LDA $0800 (PSG); CSL; ST0 #$05
+    let (mut cpu, mut bus) = setup(&[
+        0x03, 0x05, 0xAD, 0x00, 0x00, 0xAD, 0x00, 0x08, 0x54, 0x03, 0x05,
+    ]);
+    assert_eq!(cpu.step(&mut bus), (4 + 1) * 3, "ST0: 4 cycles + 1 wait");
+    assert_eq!(
+        cpu.step(&mut bus),
+        (5 + 1) * 3,
+        "LDA abs from the VDC waits"
+    );
+    assert_eq!(cpu.step(&mut bus), 5 * 3, "PSG access does not wait");
+    cpu.step(&mut bus);
+    assert_eq!(cpu.step(&mut bus), 4 * 12, "no wait at low speed");
+}
+
+#[test]
 fn bsr_and_rts() {
     // E000: BSR +2 -> E004; E002: LDA #1 (skipped until return); E004: RTS
     let (mut cpu, mut bus) = setup(&[0x44, 0x02, 0xA9, 0x01, 0x60]);
@@ -345,10 +362,45 @@ fn irq1_from_bus_and_masking() {
 }
 
 #[test]
+fn cli_delays_interrupts_by_one_instruction() {
+    // CLI; LDA #$42; NOP
+    let (mut cpu, mut bus) = setup(&[0x58, 0xA9, 0x42, 0xEA]);
+    bus.irq = IRQ1;
+    run(&mut cpu, &mut bus, 2);
+    assert_eq!(cpu.a, 0x42, "the instruction after CLI runs first");
+    run(&mut cpu, &mut bus, 1);
+    assert_eq!(cpu.pc, 0xF200);
+}
+
+#[test]
+fn sei_still_allows_one_pending_interrupt() {
+    // CLI; NOP; SEI; NOP; NOP. An IRQ raised just after SEI is still taken,
+    // because SEI's poll ran with I clear.
+    let (mut cpu, mut bus) = setup(&[0x58, 0xEA, 0x78, 0xEA, 0xEA]);
+    run(&mut cpu, &mut bus, 3);
+    bus.irq = IRQ1;
+    run(&mut cpu, &mut bus, 1);
+    assert_eq!(cpu.pc, 0xF200);
+}
+
+#[test]
+fn rti_unmasks_immediately() {
+    // Handler at $F200 is RTI; the pushed P has I clear.
+    let (mut cpu, mut bus) = setup(&[0x58, 0xEA, 0xEA]);
+    bus.mem[0xF200 - 0xE000] = 0x40;
+    run(&mut cpu, &mut bus, 2);
+    bus.irq = IRQ1;
+    run(&mut cpu, &mut bus, 2); // enter handler, RTI
+    assert_eq!(cpu.pc, 0xE002);
+    run(&mut cpu, &mut bus, 1);
+    assert_eq!(cpu.pc, 0xF200, "still-pending IRQ is taken right after RTI");
+}
+
+#[test]
 fn irq2_vector() {
     let (mut cpu, mut bus) = setup(&[0x58, 0xEA]);
     bus.irq = IRQ2;
-    run(&mut cpu, &mut bus, 2);
+    run(&mut cpu, &mut bus, 3);
     assert_eq!(cpu.pc, 0xF300);
 }
 

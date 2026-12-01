@@ -16,6 +16,15 @@ pub enum DotClock {
 }
 
 impl DotClock {
+    /// Master clock cycles per dot.
+    pub fn master_per_dot(self) -> u32 {
+        match self {
+            DotClock::Mhz5 => 4,
+            DotClock::Mhz7 => 3,
+            DotClock::Mhz10 => 2,
+        }
+    }
+
     /// Output width covering the same picture area at every clock, so that
     /// all three fill a 4:3 display.
     pub fn output_width(self) -> usize {

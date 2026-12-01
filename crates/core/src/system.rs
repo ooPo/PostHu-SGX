@@ -17,10 +17,6 @@ pub const MASTER_PER_LINE: u32 = 1365;
 pub const LINES_PER_FRAME: u32 = 263;
 pub const MASTER_PER_FRAME: u32 = MASTER_PER_LINE * LINES_PER_FRAME;
 
-/// Master cycles the CPU runs between a line's raster interrupt and the line
-/// being drawn: roughly the horizontal blanking period.
-const HBLANK_MASTER: u32 = 341;
-
 /// The scanlines shown in the output frame. With the usual VDC settings the
 /// active display starts on line 20 and is 240 lines tall.
 pub const FIRST_VISIBLE_LINE: u32 = 20;
@@ -148,6 +144,8 @@ pub struct System {
     line: u32,
     line_pos: u32,
     line_drawn: bool,
+    /// Master cycles into the current line at which its display starts.
+    draw_at: u32,
     line_buffer: Vec<u16>,
 }
 
@@ -164,6 +162,7 @@ impl System {
             line: 0,
             line_pos: 0,
             line_drawn: false,
+            draw_at: 0,
             line_buffer: Vec::new(),
         };
         system.begin_frame();
@@ -187,9 +186,21 @@ impl System {
         self.line
     }
 
-    /// Sets the pad state; see [`crate::joypad::buttons`].
-    pub fn set_buttons(&mut self, pressed: u8) {
-        self.bus.joypad.set_buttons(pressed);
+    /// Master cycles into the current scanline, and the point at which its
+    /// display starts (and the line is drawn).
+    pub fn line_position(&self) -> (u32, u32) {
+        (self.line_pos, self.draw_at)
+    }
+
+    /// Sets the buttons held on pad `index` (0 = player 1, up to 4 through
+    /// the multitap); see [`crate::joypad::buttons`].
+    pub fn set_pad(&mut self, index: usize, pressed: u8) {
+        self.bus.joypad.set_pad(index, pressed);
+    }
+
+    /// Attaches or removes the five-player multitap (attached by default).
+    pub fn set_multitap(&mut self, attached: bool) {
+        self.bus.joypad.set_multitap(attached);
     }
 
     /// Reads a logical address through the current MPRs, without side effects.
@@ -213,7 +224,16 @@ impl System {
         self.bus.vdc.begin_frame();
         let width = self.bus.vce.dot_clock().output_width();
         self.frame.resize(width, VISIBLE_LINES as usize);
-        self.bus.vdc.begin_line(0);
+        self.begin_line(0);
+    }
+
+    /// Starts a scanline at the VDC's raster interrupt point. The line is
+    /// drawn once the horizontal blank (whose length the VDC registers and dot
+    /// clock set) has passed, so the CPU can change registers for it first.
+    fn begin_line(&mut self, line: u32) {
+        self.bus.vdc.begin_line(line);
+        let dot = self.bus.vce.dot_clock().master_per_dot();
+        self.draw_at = (self.bus.vdc.hblank_dots() * dot).min(MASTER_PER_LINE - 1);
     }
 
     /// Moves the beam forward by `master` cycles: each line's picture is drawn
@@ -223,8 +243,9 @@ impl System {
         self.line_pos += master;
         let mut frame_done = false;
         loop {
-            if !self.line_drawn && self.line_pos >= HBLANK_MASTER {
+            if !self.line_drawn && self.line_pos >= self.draw_at {
                 self.line_drawn = true;
+                self.bus.vdc.begin_display_period();
                 if (FIRST_VISIBLE_LINE..FIRST_VISIBLE_LINE + VISIBLE_LINES).contains(&self.line) {
                     self.draw_line((self.line - FIRST_VISIBLE_LINE) as usize);
                 }
@@ -241,7 +262,7 @@ impl System {
                 frame_done = true;
                 self.begin_frame();
             } else {
-                self.bus.vdc.begin_line(self.line);
+                self.begin_line(self.line);
             }
         }
     }

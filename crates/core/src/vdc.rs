@@ -36,6 +36,7 @@ const RCR: usize = 0x06;
 const BXR: usize = 0x07;
 const BYR: usize = 0x08;
 const MWR: usize = 0x09;
+const HSR: usize = 0x0A;
 const HDR: usize = 0x0B;
 const VPR: usize = 0x0C;
 const VDW: usize = 0x0D;
@@ -69,6 +70,9 @@ const SPRITE_CELLS_PER_LINE: u32 = 16;
 const RASTER_FIRST_LINE: u16 = 64;
 /// Sprite X coordinate of the left edge of the display.
 const SPRITE_X_ORIGIN: i32 = 32;
+/// Lines the SATB DMA takes: 256 words at one word per VDC slot during
+/// blanking, roughly four lines.
+const SATB_DMA_LINES: u32 = 4;
 /// Lines per frame; the vertical window is clamped to fit.
 const LINES_PER_FRAME: u32 = 263;
 
@@ -84,6 +88,8 @@ pub struct Vdc {
     /// Prefetched word for VRAM reads through VRR.
     read_buffer: u16,
     satb_pending: bool,
+    /// Lines until the running SATB DMA completes (0 = none running).
+    satb_dma_lines_left: u32,
 
     // Per-frame and per-line state.
     display_start: u32,
@@ -92,6 +98,7 @@ pub struct Vdc {
     /// Background row being drawn (before wrapping to the map height).
     bg_y: u16,
     in_display: bool,
+    first_display_line: bool,
 
     // Scratch buffers for one line.
     sprite_line: Vec<SpritePixel>,
@@ -123,13 +130,26 @@ impl Vdc {
             irq: false,
             read_buffer: 0,
             satb_pending: false,
+            satb_dma_lines_left: 0,
             display_start: 0,
             display_end: 0,
             raster: 0,
             bg_y: 0,
             in_display: false,
+            first_display_line: false,
             sprite_line: Vec::new(),
         }
+    }
+
+    /// All 32 register slots (for debugging; unused slots read as written).
+    pub fn registers(&self) -> &[u16; 0x20] {
+        &self.regs
+    }
+
+    /// The vertical display window latched for this frame: first line and
+    /// one past the last, counted from the start of vertical sync.
+    pub fn display_window(&self) -> (u32, u32) {
+        (self.display_start, self.display_end)
     }
 
     /// The VDC's interrupt output (IRQ1).
@@ -151,9 +171,12 @@ impl Vdc {
         [1, 32, 64, 128][usize::from((self.regs[CR] >> 11) & 3)]
     }
 
+    /// Signals an event. Its status flag (and the interrupt) is only set
+    /// when the matching enable bit is on; games rely on this, e.g. Son Son II
+    /// tests RR first in its vblank handler with raster interrupts disabled.
     fn raise(&mut self, flag: u8, enabled: bool) {
-        self.status |= flag;
         if enabled {
+            self.status |= flag;
             self.irq = true;
         }
     }
@@ -235,12 +258,15 @@ impl Vdc {
         self.raise(status::DV, dcr & DCR_VRAM_IRQ != 0);
     }
 
+    /// Copies the sprite table from VRAM. The copy is done at once, but
+    /// completion (DS) is signalled [`SATB_DMA_LINES`] lines later, as the
+    /// real transfer takes that long; games see it as a separate interrupt.
     fn satb_dma(&mut self) {
         let base = self.regs[SATB];
         for i in 0..self.sat.len() {
             self.sat[i] = self.vram_read(base.wrapping_add(i as u16));
         }
-        self.raise(status::DS, self.regs[DCR] & DCR_SATB_IRQ != 0);
+        self.satb_dma_lines_left = SATB_DMA_LINES;
     }
 
     // --- timing -----------------------------------------------------------------
@@ -262,11 +288,17 @@ impl Vdc {
     pub fn begin_line(&mut self, line: u32) {
         if line == self.display_start {
             self.in_display = true;
+            self.first_display_line = true;
             self.raster = RASTER_FIRST_LINE;
-            self.bg_y = self.regs[BYR];
         } else {
             self.raster = (self.raster + 1) & 0x3FF;
-            self.bg_y = self.bg_y.wrapping_add(1);
+        }
+
+        if self.satb_dma_lines_left > 0 {
+            self.satb_dma_lines_left -= 1;
+            if self.satb_dma_lines_left == 0 {
+                self.raise(status::DS, self.regs[DCR] & DCR_SATB_IRQ != 0);
+            }
         }
 
         if line == self.display_end {
@@ -283,9 +315,34 @@ impl Vdc {
         }
     }
 
+    /// Called when the beam reaches the start of the line's display period
+    /// (after the horizontal blank). The background row counter advances
+    /// here, so a BYR write at any point before it shows as row BYR + 1.
+    pub fn begin_display_period(&mut self) {
+        if !self.in_display {
+            return;
+        }
+        if self.first_display_line {
+            self.first_display_line = false;
+            self.bg_y = self.regs[BYR];
+        } else {
+            self.bg_y = self.bg_y.wrapping_add(1);
+        }
+    }
+
     /// Whether the current line is inside the vertical display window.
     pub fn in_display(&self) -> bool {
         self.in_display
+    }
+
+    /// Dots from the raster interrupt point (end of the previous line's
+    /// display) to the first displayed dot: end period (HDE), sync (HSW) and
+    /// start delay (HDS), each counted in 8-dot units plus one.
+    pub fn hblank_dots(&self) -> u32 {
+        let hsw = u32::from(self.regs[HSR] & 0x1F);
+        let hds = u32::from((self.regs[HSR] >> 8) & 0x7F);
+        let hde = u32::from((self.regs[HDR] >> 8) & 0x7F);
+        (hde + 1 + hsw + 1 + hds + 1) * 8
     }
 
     /// Width of the active display in pixels.
@@ -403,10 +460,7 @@ impl Vdc {
                     if slot.index != 0 {
                         // A lower-numbered sprite already owns this pixel.
                         if slot.sprite_zero {
-                            self.status |= status::CR;
-                            if self.regs[CR] & CR_COLLISION_IRQ != 0 {
-                                self.irq = true;
-                            }
+                            self.raise(status::CR, self.regs[CR] & CR_COLLISION_IRQ != 0);
                         }
                         continue;
                     }
@@ -454,6 +508,7 @@ mod tests {
         vdc.begin_frame();
         for line in 0..=vdc.display_start {
             vdc.begin_line(line);
+            vdc.begin_display_period();
         }
     }
 
@@ -488,6 +543,14 @@ mod tests {
     }
 
     #[test]
+    fn hblank_from_horizontal_registers() {
+        let mut vdc = display();
+        set_reg(&mut vdc, HSR as u8, 0x0202);
+        set_reg(&mut vdc, HDR as u8, 0x041F);
+        assert_eq!(vdc.hblank_dots(), (5 + 3 + 3) * 8);
+    }
+
+    #[test]
     fn vblank_interrupt_and_status_read_acknowledges() {
         let mut vdc = display();
         set_reg(&mut vdc, CR as u8, CR_VBLANK_IRQ);
@@ -501,6 +564,20 @@ mod tests {
         assert_eq!(vdc.read(0) & status::VD, status::VD);
         assert!(!vdc.irq());
         assert_eq!(vdc.read(0), 0);
+    }
+
+    #[test]
+    fn disabled_events_leave_status_clear() {
+        let mut vdc = display();
+        set_reg(&mut vdc, CR as u8, CR_VBLANK_IRQ);
+        set_reg(&mut vdc, RCR as u8, 64 + 10);
+        vdc.begin_frame();
+        for line in 0..vdc.display_end {
+            vdc.begin_line(line);
+        }
+        assert_eq!(vdc.read(0), 0, "raster match with RC off sets nothing");
+        vdc.begin_line(vdc.display_end);
+        assert_eq!(vdc.read(0), status::VD);
     }
 
     #[test]
@@ -544,10 +621,22 @@ mod tests {
     #[test]
     fn byr_write_restarts_row_count() {
         let mut vdc = display();
+        set_reg(&mut vdc, BYR as u8, 40);
         start_display(&mut vdc);
-        set_reg(&mut vdc, BYR as u8, 100);
+        assert_eq!(vdc.bg_y, 40, "the first displayed line shows BYR");
+
+        // A write during the next line's horizontal blank (after its raster
+        // interrupt, before its display) already affects that line.
         vdc.begin_line(vdc.display_start + 1);
+        set_reg(&mut vdc, BYR as u8, 100);
+        vdc.begin_display_period();
         assert_eq!(vdc.bg_y, 101, "the line after a BYR write shows BYR + 1");
+
+        // A write during a line's display affects the following line.
+        set_reg(&mut vdc, BYR as u8, 200);
+        vdc.begin_line(vdc.display_start + 2);
+        vdc.begin_display_period();
+        assert_eq!(vdc.bg_y, 201);
     }
 
     fn put_sprite(vdc: &mut Vdc, n: usize, y: u16, x: u16, pattern: u16, attr: u16) {
@@ -570,6 +659,11 @@ mod tests {
         // Sprite 1: x 8-23, in front, palette 3.
         put_sprite(&mut vdc, 0, 64, 32, 0x100, 0x0002);
         put_sprite(&mut vdc, 1, 64, 40, 0x100, 0x0083);
+        set_reg(
+            &mut vdc,
+            CR as u8,
+            CR_BACKGROUND | CR_SPRITES | CR_COLLISION_IRQ,
+        );
         start_display(&mut vdc);
 
         let mut line = Vec::new();
@@ -591,6 +685,7 @@ mod tests {
         for n in 0..17 {
             put_sprite(&mut vdc, n, 64, 32 + 16 * n as u16, 0x100, 0);
         }
+        set_reg(&mut vdc, CR as u8, CR_SPRITES | CR_OVERFLOW_IRQ);
         start_display(&mut vdc);
         let mut line = Vec::new();
         vdc.render_line(&mut line);
@@ -610,12 +705,17 @@ mod tests {
         assert!(vdc.irq());
         assert_eq!(vdc.read(0), status::DV);
 
+        set_reg(&mut vdc, DCR as u8, DCR_SATB_IRQ);
         set_reg(&mut vdc, SATB as u8, 0x1000);
         vdc.begin_frame();
         for line in 0..=vdc.display_end {
             vdc.begin_line(line);
         }
         assert_eq!(&vdc.sat[0..3], &[1, 2, 3]);
+        assert_eq!(vdc.status & status::DS, 0, "DMA still running");
+        for line in vdc.display_end + 1..=vdc.display_end + SATB_DMA_LINES {
+            vdc.begin_line(line);
+        }
         assert_eq!(vdc.status & status::DS, status::DS);
     }
 }

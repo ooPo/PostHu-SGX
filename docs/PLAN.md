@@ -24,8 +24,9 @@
    vblank/RCR interrupts, VRAM–VRAM and SATB DMA. Targets: 240p Test Suite,
    Color test, simple games boot. Also added: a basic joypad, region
    selection, `sgxtool shot`/`sheet`. Approximations: `docs/NOTES.md`.
-3. **Timing and input.** Cycle-counted CPU, VDC timing per scanline, joypad
-   and multitap. Target: PadTest.
+3. **Timing and input** ✅ VDC/VCE wait cycles, line timing from the VDC's
+   horizontal registers, interrupt-mask latency, multitap. PadTest passes;
+   four games fixed by hardware-behaviour corrections (see `docs/NOTES.md`).
 4. **Audio.** PSG (6 wavetable channels, noise, LFO), resampling to SDL3
    audio; audio drives frame pacing. HES rips as audio tests.
 5. **SuperGrafx.** Second VDC, HuC6202 VPC priority/windows, 32 KiB RAM.

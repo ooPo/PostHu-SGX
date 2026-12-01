@@ -3,11 +3,14 @@
 //!   sgxtool info <file>...         show what the loader makes of each image
 //!   sgxtool scan <dir>             load every image under a directory, summarise
 //!   sgxtool run <file> [frames]    run headless, print the final frame hash
-//!   sgxtool trace <file> [count]   print each CPU instruction as it executes
+//!   sgxtool trace <file> [count] [from-frame] [frame:buttons ...]
+//!                                  print each CPU instruction as it executes,
+//!                                  starting at a frame, with scripted input
 //!   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
 //!                                  run headless and save the last frame; each
 //!                                  input holds buttons (e.g. `120:run`,
 //!                                  `300:down+i`) for 6 frames from that frame
+//!   sgxtool vdc <file> <frames>    dump VDC registers after some frames
 //!   sgxtool sheet <frames> <out.png> <file>...
 //!                                  run each image and tile the last frames
 
@@ -19,25 +22,51 @@ use sgx_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Builds a system, applying options from the environment:
+/// `SGX_MULTITAP=0` detaches the multitap.
+fn new_system(cart: Cartridge) -> System {
+    let mut system = System::new(cart);
+    if std::env::var("SGX_MULTITAP").is_ok_and(|v| v == "0") {
+        system.set_multitap(false);
+    }
+    system
+}
+
 const USAGE: &str = "usage:
   sgxtool info <file>...
   sgxtool scan <dir>
   sgxtool run <file> [frames]
-  sgxtool trace <file> [count]
+  sgxtool trace <file> [count] [from-frame] [frame:buttons ...]
   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
     buttons: i ii select run up down left right, joined with +
-  sgxtool sheet <frames> <out.png> <file>...";
+  sgxtool sheet <frames> <out.png> <file>...
+  sgxtool vdc <file> <frames>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("info") if args.len() > 1 => info(&args[1..]),
         Some("scan") if args.len() == 2 => scan(Path::new(&args[1])),
-        Some(cmd @ ("run" | "trace")) if (2..=3).contains(&args.len()) => {
+        Some("run") if (2..=3).contains(&args.len()) => {
             match args.get(2).map(|n| n.parse::<u64>()).transpose() {
-                Ok(n) if cmd == "run" => run(Path::new(&args[1]), n.unwrap_or(60)),
-                Ok(n) => trace(Path::new(&args[1]), n.unwrap_or(100)),
+                Ok(n) => run(Path::new(&args[1]), n.unwrap_or(60)),
                 Err(_) => Err(format!("count must be a number, got {:?}", args[2])),
+            }
+        }
+        Some("trace") if args.len() >= 2 => {
+            let numbers: Result<Vec<u64>, _> = args[2..]
+                .iter()
+                .take_while(|a| !a.contains(':'))
+                .map(|n| n.parse())
+                .collect();
+            match numbers {
+                Ok(n) => {
+                    let inputs = &args[2 + n.len()..];
+                    let count = n.first().copied().unwrap_or(100);
+                    let skip = n.get(1).copied().unwrap_or(0);
+                    trace(Path::new(&args[1]), count, skip, inputs)
+                }
+                Err(_) => Err(USAGE.to_string()),
             }
         }
         Some("shot") if args.len() >= 4 => match args[2].parse::<u64>() {
@@ -47,6 +76,10 @@ fn main() -> ExitCode {
         Some("sheet") if args.len() >= 4 => match args[1].parse::<u64>() {
             Ok(frames) => sheet(frames, Path::new(&args[2]), &args[3..]),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[1])),
+        },
+        Some("vdc") if args.len() == 3 => match args[2].parse::<u64>() {
+            Ok(frames) => vdc_dump(Path::new(&args[1]), frames),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
         },
         _ => Err(USAGE.to_string()),
     };
@@ -156,7 +189,7 @@ fn scan(dir: &Path) -> Result<(), String> {
 fn run(path: &Path, frames: u64) -> Result<(), String> {
     let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("{}", describe(&cart));
-    let mut system = System::new(cart);
+    let mut system = new_system(cart);
     for _ in 0..frames {
         system.run_frame();
     }
@@ -171,16 +204,23 @@ fn run(path: &Path, frames: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn trace(path: &Path, count: u64) -> Result<(), String> {
+fn trace(path: &Path, count: u64, skip: u64, inputs: &[String]) -> Result<(), String> {
+    let inputs = parse_inputs(inputs)?;
     let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = System::new(cart);
+    let mut system = new_system(cart);
+    for n in 0..skip {
+        system.set_pad(0, held(&inputs, n));
+        system.run_frame();
+    }
     for _ in 0..count {
+        system.set_pad(0, held(&inputs, system.frame_count()));
         let cpu = system.cpu();
         let insn = disassemble(cpu.pc, |a| system.peek_logical(a));
         let bytes: Vec<String> = insn.bytes.iter().map(|b| format!("{b:02X}")).collect();
         let mpr: Vec<String> = cpu.mpr.iter().map(|m| format!("{m:02X}")).collect();
+        let (pos, draw_at) = system.line_position();
         println!(
-            "{:04X}  {:<20} {:<28} A:{:02X} X:{:02X} Y:{:02X} S:{:02X} P:{:02X} MPR:{} {}",
+            "{:04X}  {:<20} {:<28} A:{:02X} X:{:02X} Y:{:02X} S:{:02X} P:{:02X} MPR:{} {} L:{:03}@{:04}{}",
             insn.addr,
             bytes.join(" "),
             insn.text,
@@ -191,6 +231,9 @@ fn trace(path: &Path, count: u64) -> Result<(), String> {
             cpu.p,
             mpr.join(","),
             if cpu.high_speed() { "fast" } else { "slow" },
+            system.line(),
+            pos,
+            if pos < draw_at { " hblank" } else { "" },
         );
         system.step_instruction();
     }
@@ -224,19 +267,24 @@ fn parse_input(spec: &str) -> Result<(u64, u8), String> {
     Ok((frame, mask))
 }
 
-fn shot(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
-    let inputs: Vec<(u64, u8)> = inputs
+fn parse_inputs(specs: &[String]) -> Result<Vec<(u64, u8)>, String> {
+    specs.iter().map(|s| parse_input(s)).collect()
+}
+
+/// Buttons held at frame `n` by a script of (start frame, buttons) presses.
+fn held(inputs: &[(u64, u8)], n: u64) -> u8 {
+    inputs
         .iter()
-        .map(|s| parse_input(s))
-        .collect::<Result<_, _>>()?;
+        .filter(|(start, _)| (*start..start + PRESS_FRAMES).contains(&n))
+        .fold(0, |m, (_, b)| m | b)
+}
+
+fn shot(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
+    let inputs = parse_inputs(inputs)?;
     let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = System::new(cart);
+    let mut system = new_system(cart);
     for n in 0..frames {
-        let pressed = inputs
-            .iter()
-            .filter(|(start, _)| (*start..start + PRESS_FRAMES).contains(&n))
-            .fold(0, |m, (_, b)| m | b);
-        system.set_buttons(pressed);
+        system.set_pad(0, held(&inputs, n));
         system.run_frame();
     }
     let f = system.frame();
@@ -264,7 +312,7 @@ fn sheet(frames: u64, out: &Path, paths: &[String]) -> Result<(), String> {
     for (i, p) in paths.iter().enumerate() {
         let path = Path::new(p);
         let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut system = System::new(cart);
+        let mut system = new_system(cart);
         for _ in 0..frames {
             system.run_frame();
         }
@@ -285,4 +333,30 @@ fn sheet(frames: u64, out: &Path, paths: &[String]) -> Result<(), String> {
     }
     std::fs::write(out, png::encode(width, CELL_H * rows, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))
+}
+
+fn vdc_dump(path: &Path, frames: u64) -> Result<(), String> {
+    const NAMES: [&str; 0x14] = [
+        "MAWR", "MARR", "VWR", "-", "-", "CR", "RCR", "BXR", "BYR", "MWR", "HSR", "HDR", "VPR",
+        "VDW", "VCR", "DCR", "SOUR", "DESR", "LENR", "SATB",
+    ];
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = new_system(cart);
+    for _ in 0..frames {
+        system.run_frame();
+    }
+    let vdc = &system.bus().vdc;
+    for (i, name) in NAMES.iter().enumerate() {
+        if *name != "-" {
+            println!("{i:02X} {name:<5} {:04X}", vdc.registers()[i]);
+        }
+    }
+    let (start, end) = vdc.display_window();
+    println!(
+        "display lines {start}..{end}, width {} px, hblank {} dots, dot clock {:?}",
+        vdc.display_width(),
+        vdc.hblank_dots(),
+        system.bus().vce.dot_clock()
+    );
+    Ok(())
 }

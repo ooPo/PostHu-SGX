@@ -10,33 +10,51 @@ a difference.
 |---|---|---|
 | `BIT #imm` | Sets Z only (65C02) | Some sources say the HuC6280 also sets N and V from the operand. |
 | `TSB`/`TRB` | Set Z only (65C02) | Some sources say N and V are set from the memory operand. |
-| `ST0/ST1/ST2` cycles | 5, with no extra VDC-access penalty | Could be 4 + 1 penalty; same total unless the penalty is modelled separately. |
+| `ST0/ST1/ST2` cycles | 4 + 1 VDC wait cycle at high speed | Total of 5 matches documentation; the split is assumed. |
 | `TMA` with several bits | Reads the lowest selected MPR | Hardware may OR the selected MPRs. Rarely used. |
 | Unused opcodes | 1-byte, 2-cycle NOPs | Not verified per opcode. |
-| Interrupt latency | Checked before every instruction | A 6502 delays one instruction after CLI/PLP; the HuC6280 may too. |
-| VDC/VCE access | No extra wait cycle yet | The HuC6280 adds one cycle for accesses to the VDC and VCE at high speed. Needed in milestone 3. |
+| VDC/VCE wait | +1 cycle per access to $0000-$07FF of the I/O page, at high speed only | Low-speed behaviour assumed to need no wait. |
 | Block transfers | Interrupts are held off for the whole transfer; the timer catches up afterwards | Matches docs; timer catch-up is an approximation. |
+
+### Settled by game behaviour
+
+| Behaviour | Evidence |
+|---|---|
+| CLI, SEI and PLP change the interrupt mask one instruction late (as on a 6502); RTI takes effect at once | Nazo no Mascarade's timer handler does `CLI` then acknowledges the timer; with immediate CLI it re-enters itself forever. |
 
 ## Video (VDC / VCE): approximations
 
 | Area | Current choice | Doubt / to do |
 |---|---|---|
-| Line timing | Each line: counters and interrupts at the start, CPU runs 341 master cycles, then the line is drawn | Real raster interrupts fire near the end of the previous line's display; the gap depends on the dot clock. Revisit in milestone 3. |
+| Line timing | A line starts at the raster interrupt point (end of the previous line's display); it is drawn after (HDE+1 + HSW+1 + HDS+1) × 8 dots at the current dot clock | Whole line drawn at once with the registers at that moment; mid-line changes are not modelled. |
 | Vertical window | Display starts VSW+1 + VDS+2 lines after sync; output shows lines 20-259 | Fits the usual settings (VSW=2, VDS=15). Games that start higher are cropped. |
 | Horizontal position | Active area centred in a fixed width per dot clock (256 / 341 / 512) | HSW/HDS positioning is ignored. |
-| `BYR` writes | The line after a write shows row BYR + 1 | Matches documentation; verify with raster-split games. |
 | VRAM-to-VRAM DMA | Instant | Takes time on hardware; games rarely depend on it. |
-| SATB DMA | At the start of vertical blank, instant; DS flag immediately | Real DMA takes a few lines. |
+| SATB DMA | Copied at the start of vertical blank; DS raised 4 lines later | Exact duration unverified. |
 | Sprite limit | 16 cells (16 px each) per line; later sprites dropped | Real hardware also has per-line fetch timing limits. |
 | CG mode (MWR bit 7), sprite 2-bpp modes | Ignored | Rarely used. |
 | Region | `(USA)`/`(U)` in the file name selects TurboGrafx-16; else Japan | US cards lock out on a Japanese console. A CLI override is still to come. |
 | SuperGrafx | Only VDC1 is mapped | VDC2 and the VPC are milestone 5. |
 
+### Settled by game behaviour
+
+| Behaviour | Evidence |
+|---|---|
+| The background row counter advances when each line's display starts, so a BYR write before that point (e.g. in a raster handler during horizontal blank) shows as row BYR + 1 on that line | R-Type's status-bar split draws a stray HUD line otherwise. Power League II's perspective field changes with it; not yet compared to hardware. |
+| Status flags are only set when their interrupt is enabled | Son Son II's vblank handler tests RR first with raster interrupts off; a stale RR sends it down the wrong path and the game never starts. |
+| SATB DMA completion is a separate, later interrupt from vblank | Kore ga Pro Yakyuu '90 waits for a DS-only interrupt; when DS arrived with VD it never left its first state. |
+
+## Input
+
+- A five-player multitap is attached by default; the frontend drives pad 1.
+  `sgxtool` detaches it with `SGX_MULTITAP=0`.
+- Past the fifth pad the multitap returns 0 on the data lines (assumed).
+
 ## Known game issues
 
 | Game | Symptom | Notes |
 |---|---|---|
-| Kore ga Pro Yakyuu '90 (J) | Black screen; main loop idles in state 0 | Vblank interrupts run. Look again after milestone 3 timing work. |
+| Power League II (J) | Field perspective shifted by one line compared with milestone 2 | Follows the BYR + 1 rule above; needs a hardware comparison. |
 | Momotarou Densetsu II (J) | "No backup unit" message | Correct without backup RAM; needs bank $F7 battery RAM (milestone 7). |
 
 ## Test vectors

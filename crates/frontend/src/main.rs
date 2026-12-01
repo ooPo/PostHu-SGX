@@ -165,7 +165,7 @@ fn run(path: &Path) -> Result<(), String> {
             }
         }
 
-        system.set_buttons(pad_state(&events.keyboard_state()));
+        system.set_pad(0, pad_state(&events.keyboard_state()));
         system.run_frame();
 
         let (out_w, out_h) = canvas.output_size().map_err(|e| e.to_string())?;
