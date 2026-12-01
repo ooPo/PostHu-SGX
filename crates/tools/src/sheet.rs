@@ -1,6 +1,6 @@
 //! Contact sheets: many frames tiled into one image.
 
-use sgx_core::Frame;
+use posthu_core::Frame;
 
 pub const CELL_W: usize = 256;
 pub const CELL_H: usize = 240;

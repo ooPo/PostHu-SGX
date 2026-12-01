@@ -42,6 +42,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "posthu-core"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "posthu-sgx"
+version = "0.1.0"
+dependencies = [
+ "posthu-core",
+ "sdl3",
+]
+
+[[package]]
+name = "posthu-tools"
+version = "0.1.0"
+dependencies = [
+ "posthu-core",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -121,30 +145,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "sgx-core"
-version = "0.1.0"
-dependencies = [
- "bincode",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "sgx-frontend"
-version = "0.1.0"
-dependencies = [
- "sdl3",
- "sgx-core",
-]
-
-[[package]]
-name = "sgx-tools"
-version = "0.1.0"
-dependencies = [
- "sgx-core",
 ]
 
 [[package]]

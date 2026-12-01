@@ -70,7 +70,7 @@ a difference.
 
 ## Input
 
-- A single pad by default; `SGX_MULTITAP=1` attaches a five-player multitap
+- A single pad by default; `POSTHU_MULTITAP=1` attaches a five-player multitap
   (frontend and tools). Early games read the pad without pulsing CLR, which
   walks a multitap one port per frame; Youkai Douchuuki then reads past the
   fifth port and resets.
@@ -96,7 +96,7 @@ a difference.
 serialised with bincode. The card ROM, the frame's pixels and scratch
 buffers are not stored; derived tables (RGB palette, volume table, bank map)
 are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
-struct changes. `sgxtool statecheck` verifies that a restored machine runs
+struct changes. `posthu-tool statecheck` verifies that a restored machine runs
 identically to the original.
 
 ## Known game issues

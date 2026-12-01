@@ -2,7 +2,7 @@
 //!
 //! The vectors are not in git: fetch them with `scripts/fetch-cpu-tests.sh`.
 //! When they are absent this test prints a note and passes. Point
-//! `SGX_CPU_TESTS` at another directory to override the default location.
+//! `POSTHU_CPU_TESTS` at another directory to override the default location.
 //!
 //! The vectors model a plain 65C02 with a flat 64 KiB memory, so the CPU is put
 //! in a matching layout: identity MPRs, zero page at $0000 and stack at $0100.
@@ -49,7 +49,7 @@ impl Bus for FlatBus {
 }
 
 fn vector_dir() -> PathBuf {
-    match std::env::var_os("SGX_CPU_TESTS") {
+    match std::env::var_os("POSTHU_CPU_TESTS") {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/external/65x02/rockwell65c02"),

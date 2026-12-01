@@ -5,7 +5,7 @@
 - **Clean-room.** Implement from hardware documentation. Other emulators may be
   run to compare behaviour, but their source is never copied or translated.
 - **No copyrighted data in git.** No ROMs, BIOS, CD images or screenshots of
-  commercial games. Tests that need real games read them from `$SGX_ROM_DIR`
+  commercial games. Tests that need real games read them from `$POSTHU_ROM_DIR`
   and skip when it is unset. Golden data is stored as hashes.
 - **External test suites** are downloaded into `tests/external/` (git-ignored),
   never vendored.
@@ -15,7 +15,7 @@
 ## Milestones
 
 0. **Scaffold** ✅ Cargo workspace, MIT license, card loader (copier-header
-   strip, `.sgx` detection), SDL3 window with test pattern, `sgxtool`.
+   strip, `.sgx` detection), SDL3 window with test pattern, `posthu-tool`.
 1. **HuC6280 CPU** ✅ All opcodes, MPR banking, timer, IRQ controller,
    speed switch, block transfers, `T` flag, `ST0/1/2`. Disassembler and trace
    log. Validate against the 65C02 single-step tests plus our own tests for the
@@ -23,17 +23,17 @@
 2. **Video (PC Engine)** ✅ One HuC6270 VDC + HuC6260 VCE, scanline renderer,
    vblank/RCR interrupts, VRAM–VRAM and SATB DMA. Targets: 240p Test Suite,
    Color test, simple games boot. Also added: a basic joypad, region
-   selection, `sgxtool shot`/`sheet`. Approximations: `docs/NOTES.md`.
+   selection, `posthu-tool shot`/`sheet`. Approximations: `docs/NOTES.md`.
 3. **Timing and input** ✅ VDC/VCE wait cycles, line timing from the VDC's
    horizontal registers, interrupt-mask latency, multitap. PadTest passes;
    four games fixed by hardware-behaviour corrections (see `docs/NOTES.md`).
 4. **Audio** ✅ PSG (6 wavetable channels, DDA, noise, LFO, stereo
    volume), box-filtered to 48 kHz; SDL3 playback paces emulation.
-   `sgxtool wav` records audio with level statistics.
+   `posthu-tool wav` records audio with level statistics.
 5. **SuperGrafx** ✅ Second VDC, HuC6202 VPC priority modes and windows,
    ST0/1/2 routing, 32 KiB RAM. All 7 retail titles reach gameplay with both
    layers; homebrew demos run.
-6. **Compatibility sweep** ✅ `sgxtool sweep` runs every unique image with
+6. **Compatibility sweep** ✅ `posthu-tool sweep` runs every unique image with
    scripted input, classifies crash / runaway / blank / static / silent, and
    writes a report and contact sheets to `reports/` (git-ignored). Street
    Fighter II' mapper and Populous RAM added; 674 of 676 images run. See
@@ -41,6 +41,6 @@
 7. **Polish** ✅ Backup RAM (bank $F7, saved per game), save states with
    slots, settings file, hotkeys (pause, reset, fast-forward, screenshot,
    fullscreen), gamepad support, scaling/aspect/filter options. Debug views
-   via `sgxtool dump` (palette, VRAM tiles and sprite patterns, BG map, SAT).
+   via `posthu-tool dump` (palette, VRAM tiles and sprite patterns, BG map, SAT).
 8. **CD-ROM².** CD drive + ADPCM + CD-DA, System Card 1.0–3.0 (user-supplied
    BIOS), then Arcade Card.

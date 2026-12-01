@@ -1,10 +1,10 @@
 //! Debug views of the video state: palette, VRAM as tiles and sprite
 //! patterns, the background map and the sprite attribute table.
 
-use sgx_core::System;
-use sgx_core::png;
-use sgx_core::vce::Vce;
-use sgx_core::vdc::Vdc;
+use posthu_core::System;
+use posthu_core::png;
+use posthu_core::vce::Vce;
+use posthu_core::vdc::Vdc;
 use std::fmt::Write as _;
 use std::path::Path;
 

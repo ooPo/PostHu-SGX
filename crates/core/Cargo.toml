@@ -1,6 +1,6 @@
 [package]
-name = "sgx-core"
-description = "PC Engine / SuperGrafx emulation core (no platform dependencies)"
+name = "posthu-core"
+description = "PostHu-SGX: PC Engine / SuperGrafx emulation core (no platform dependencies)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -9,7 +9,7 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-sgx-core = { path = "crates/core" }
+posthu-core = { path = "crates/core" }
 
 [profile.release]
 debug = 1          # keep symbols for profiling

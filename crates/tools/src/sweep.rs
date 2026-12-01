@@ -15,9 +15,9 @@
 //! sheets of every image's last frame in `<out>/sheet_NNN.png`.
 
 use crate::sheet;
-use sgx_core::joypad::buttons;
-use sgx_core::png;
-use sgx_core::{Cartridge, Frame, Model, System};
+use posthu_core::joypad::buttons;
+use posthu_core::png;
+use posthu_core::{Cartridge, Frame, Model, System};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};

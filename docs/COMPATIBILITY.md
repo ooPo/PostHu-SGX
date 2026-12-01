@@ -1,6 +1,6 @@
 # Compatibility
 
-Measured with `sgxtool sweep` (see the README) over a local collection of
+Measured with `posthu-tool sweep` (see the README) over a local collection of
 1,470 card images, 676 unique by CRC-32: retail PC Engine, TurboGrafx-16 and
 SuperGrafx games, translations, hacks, prototypes, homebrew and test carts.
 Each image runs for 30 seconds with Run and I pressed periodically.

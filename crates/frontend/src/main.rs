@@ -1,6 +1,6 @@
-//! SDL3 desktop frontend.
+//! PostHu-SGX: SDL3 desktop app.
 //!
-//!   supergrafx <card image>
+//!   posthu-sgx <card image>
 //!
 //! Dropping a .pce/.sgx file on the window loads it. Settings, backup RAM,
 //! save states and screenshots live in the data directory (see `config`).
@@ -16,6 +16,10 @@
 mod config;
 
 use config::{Aspect, Filter, RegionSetting, Scale, Settings};
+use posthu_core::cart::Region;
+use posthu_core::joypad::buttons;
+use posthu_core::psg::SAMPLE_RATE;
+use posthu_core::{Cartridge, System, png};
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, Gamepad};
@@ -23,10 +27,6 @@ use sdl3::keyboard::{KeyboardState, Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::video::WindowContext;
-use sgx_core::cart::Region;
-use sgx_core::joypad::buttons;
-use sgx_core::psg::SAMPLE_RATE;
-use sgx_core::{Cartridge, System, png};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -51,7 +51,7 @@ const HELP: &str = "F5 save · F7 load · 0-9 slot · P pause · Tab fast · F3 
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: supergrafx <card image (.pce/.sgx)>\n\nkeys: {HELP}");
+        eprintln!("usage: posthu-sgx <card image (.pce/.sgx)>\n\nkeys: {HELP}");
         return ExitCode::FAILURE;
     };
     match run(Path::new(&path)) {
@@ -361,6 +361,7 @@ impl App {
             title.push_str(" — ");
             title.push_str(text);
         }
+        title.push_str(" — PostHu-SGX");
         title
     }
 
@@ -450,6 +451,9 @@ impl App {
 
 fn run(path: &Path) -> Result<(), String> {
     let data_dir = config::data_dir();
+    if let Some(note) = config::migrate_legacy_data_dir(&data_dir) {
+        eprintln!("{note}");
+    }
     let settings = config::load_settings(&data_dir);
     let mut session = Session::load(path, &settings, &data_dir)?;
     let mut app = App {
@@ -609,7 +613,7 @@ fn run(path: &Path) -> Result<(), String> {
         }
     }
     session.save_bram();
-    if std::env::var_os("SGX_STATS").is_some() {
+    if std::env::var_os("POSTHU_STATS").is_some() {
         let secs = started.elapsed().as_secs_f64();
         let frames = session.system.frame_count();
         eprintln!(

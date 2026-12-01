@@ -1,10 +1,13 @@
 //! Settings file and data directories.
 //!
-//! Everything lives under one data directory (override with `SGX_DATA_DIR`):
+//! Everything lives under one data directory (override with `POSTHU_DATA_DIR`):
 //!
-//! - macOS: `~/Library/Application Support/supergrafx`
-//! - Windows: `%APPDATA%\supergrafx`
-//! - others: `$XDG_DATA_HOME/supergrafx` or `~/.local/share/supergrafx`
+//! - macOS: `~/Library/Application Support/PostHu-SGX`
+//! - Windows: `%APPDATA%\PostHu-SGX`
+//! - others: `$XDG_DATA_HOME/posthu-sgx` or `~/.local/share/posthu-sgx`
+//!
+//! A data directory from before the rename (`supergrafx`) is moved to the
+//! new location on first start.
 //!
 //! It holds `settings.txt`, `saves/` (backup RAM), `states/` and
 //! `screenshots/`. The settings file is `key = value` lines; `#` starts a
@@ -13,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_SETTINGS: &str = "\
-# supergrafx settings. Lines are `key = value`; `#` starts a comment.
+# PostHu-SGX settings. Lines are `key = value`; `#` starts a comment.
 
 # How the picture fills the window: fit (as large as possible) or integer
 # (whole multiples of the console's line count, for even scanlines).
@@ -157,27 +160,54 @@ fn pick<T: Copy>(value: &str, options: &[(&str, T)]) -> Option<T> {
         .map(|&(_, v)| v)
 }
 
-/// The data directory (created on demand by the callers that write to it).
-pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("SGX_DATA_DIR") {
-        return PathBuf::from(dir);
-    }
+/// The platform's folder for application data, and the name used in it.
+fn platform_data_dir(name_macos_windows: &str, name_other: &str) -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
     if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/supergrafx")
+        home.join("Library/Application Support")
+            .join(name_macos_windows)
     } else if cfg!(windows) {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or(home)
-            .join("supergrafx")
+            .join(name_macos_windows)
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"))
-            .join("supergrafx")
+            .join(name_other)
     }
+}
+
+/// The data directory (created on demand by the callers that write to it).
+pub fn data_dir() -> PathBuf {
+    match std::env::var_os("POSTHU_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => platform_data_dir("PostHu-SGX", "posthu-sgx"),
+    }
+}
+
+/// Moves the data directory used before the project was renamed
+/// (`supergrafx`) to `dir`, if `dir` does not exist yet. Returns a note for
+/// the user when something was moved or could not be.
+pub fn migrate_legacy_data_dir(dir: &Path) -> Option<String> {
+    let legacy = platform_data_dir("supergrafx", "supergrafx");
+    if dir.exists() || !legacy.is_dir() || std::env::var_os("POSTHU_DATA_DIR").is_some() {
+        return None;
+    }
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    Some(match std::fs::rename(&legacy, dir) {
+        Ok(()) => format!("moved {} to {}", legacy.display(), dir.display()),
+        Err(e) => format!(
+            "could not move {} to {}: {e}",
+            legacy.display(),
+            dir.display()
+        ),
+    })
 }
 
 /// Loads `settings.txt` from the data directory, creating it with the

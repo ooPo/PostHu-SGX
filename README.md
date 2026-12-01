@@ -84,7 +84,7 @@ cargo test
 ## Running
 
 ```sh
-cargo run --release -p sgx-frontend -- path/to/game.pce
+cargo run --release -p posthu-sgx -- path/to/game.pce
 ```
 
 `.sgx` files run as SuperGrafx, everything else as PC Engine. Files tagged
@@ -115,9 +115,10 @@ Drop a file on the window to load it. Status messages appear in the title bar.
 
 ### Settings and saved files
 
-Everything is kept in one data folder (override with `SGX_DATA_DIR`):
-`~/Library/Application Support/supergrafx` on macOS, `%APPDATA%\supergrafx`
-on Windows, `~/.local/share/supergrafx` elsewhere. It contains:
+Everything is kept in one data folder (override with `POSTHU_DATA_DIR`):
+`~/Library/Application Support/PostHu-SGX` on macOS, `%APPDATA%\PostHu-SGX`
+on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
+before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, region (auto / japan / usa),
   multitap and backup RAM. Written with commented defaults on first run.
@@ -133,22 +134,22 @@ that save to it work; turn it off in the settings to emulate a bare console.
 ### Tools
 
 ```sh
-cargo run -p sgx-tools -- info game.pce        # what the loader sees
-cargo run -p sgx-tools -- scan roms/           # load every image in a folder
-cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
-cargo run -p sgx-tools -- trace game.pce 200 600 300:run   # 200 instructions from frame 600
-cargo run -p sgx-tools -- vdc game.pce 600     # VDC (and SuperGrafx VPC) registers
-cargo run -p sgx-tools -- dis game.pce E000 40 600   # disassemble after 600 frames
-cargo run -p sgx-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, sprites, map, SAT
-cargo run -p sgx-tools -- statecheck game.pce 2400   # save/load a state, check runs match
-cargo run --release -p sgx-tools -- sweep roms/ reports/sweep   # compatibility sweep
-cargo run -p sgx-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
-cargo run -p sgx-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
-cargo run -p sgx-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
+cargo run -p posthu-tools -- info game.pce        # what the loader sees
+cargo run -p posthu-tools -- scan roms/           # load every image in a folder
+cargo run -p posthu-tools -- run game.pce 600     # headless, prints final frame hash
+cargo run -p posthu-tools -- trace game.pce 200 600 300:run   # 200 instructions from frame 600
+cargo run -p posthu-tools -- vdc game.pce 600     # VDC (and SuperGrafx VPC) registers
+cargo run -p posthu-tools -- dis game.pce E000 40 600   # disassemble after 600 frames
+cargo run -p posthu-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, sprites, map, SAT
+cargo run -p posthu-tools -- statecheck game.pce 2400   # save/load a state, check runs match
+cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep
+cargo run -p posthu-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
+cargo run -p posthu-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
+cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
 ```
 
-`SGX_MULTITAP=1` attaches the multitap in the tools as well.
-`SGX_STATS=1` makes the window app print its average frame rate on exit.
+`POSTHU_MULTITAP=1` attaches the multitap in the tools as well.
+`POSTHU_STATS=1` makes the window app print its average frame rate on exit.
 
 ## Tests
 
@@ -173,8 +174,8 @@ Without the vectors, the CPU vector test is skipped (it prints a note).
 | Crate | Purpose |
 |---|---|
 | `crates/core` | Emulation core. No platform dependencies. |
-| `crates/frontend` | SDL3 desktop app (`supergrafx`). |
-| `crates/tools` | Headless runner and diagnostics (`sgxtool`). |
+| `crates/frontend` | SDL3 desktop app (`posthu-sgx`). |
+| `crates/tools` | Headless runner and diagnostics (`posthu-tool`). |
 
 ## License
 

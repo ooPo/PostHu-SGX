@@ -1,66 +1,67 @@
-//! `sgxtool`: command-line utilities that run the core without a window.
+//! `posthu-tool`: PostHu-SGX command-line utilities that run the core
+//! without a window.
 //!
-//!   sgxtool info <file>...         show what the loader makes of each image
-//!   sgxtool scan <dir>             load every image under a directory, summarise
-//!   sgxtool run <file> [frames]    run headless, print the final frame hash
-//!   sgxtool trace <file> [count] [from-frame] [frame:buttons ...]
-//!                                  print each CPU instruction as it executes,
-//!                                  starting at a frame, with scripted input
-//!   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
-//!                                  run headless and save the last frame; each
-//!                                  input holds buttons (e.g. `120:run`,
-//!                                  `300:down+i`) for 6 frames from that frame
-//!   sgxtool vdc <file> <frames>    dump VDC registers after some frames
-//!   sgxtool dis <file> <addr> [count] [frames]
-//!                                  disassemble at a logical address (hex)
-//!                                  with the MPRs as they are after some frames
-//!   sgxtool dump <file> <frames> <out-dir> [frame:buttons ...]
-//!                                  palette, VRAM tiles/sprites, BG map, SAT
-//!   sgxtool statecheck <file> <frames>
-//!                                  save a state halfway, load it into a fresh
-//!                                  machine and check both runs stay identical
-//!   sgxtool sweep <dir> <out-dir> [frames]
-//!                                  run every image, report compatibility
-//!   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]
-//!                                  record audio and print level statistics
-//!   sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
-//!                                  run each image and tile the last frames
+//! ```text
+//! posthu-tool info <file>...               what the loader makes of each image
+//! posthu-tool scan <dir>                   load every image in a directory
+//! posthu-tool run <file> [frames]          run headless, print the frame hash
+//! posthu-tool trace <file> [count] [from-frame] [frame:buttons ...]
+//!                                          CPU trace with beam position, from
+//!                                          a frame, with scripted input
+//! posthu-tool shot <file> <frames> <out.png> [frame:buttons ...]
+//!                                          screenshot; each input holds buttons
+//!                                          (e.g. `120:run`, `300:down+i`) for
+//!                                          6 frames from that frame
+//! posthu-tool sheet <frames> <out.png> <file>... [frame:buttons ...]
+//!                                          contact sheet of many images
+//! posthu-tool vdc <file> <frames>          VDC (and VPC) registers
+//! posthu-tool dis <file> <addr> [count] [frames]
+//!                                          disassemble at a logical address
+//! posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
+//!                                          palette, VRAM tiles/sprites, BG map,
+//!                                          sprite table
+//! posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]
+//!                                          record audio, print levels
+//! posthu-tool statecheck <file> <frames>   check a restored state runs identically
+//! posthu-tool sweep <dir> <out-dir> [frames]
+//!                                          compatibility report for a collection
+//! ```
 
 mod dump;
 mod sheet;
 mod sweep;
 
-use sgx_core::cpu::disassemble;
-use sgx_core::joypad::buttons;
-use sgx_core::png;
-use sgx_core::{Cartridge, Model, System};
+use posthu_core::cpu::disassemble;
+use posthu_core::joypad::buttons;
+use posthu_core::png;
+use posthu_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// Builds a system, applying options from the environment:
-/// `SGX_MULTITAP=1` attaches the multitap.
+/// `POSTHU_MULTITAP=1` attaches the multitap.
 fn new_system(cart: Cartridge) -> System {
     let mut system = System::new(cart);
-    if std::env::var("SGX_MULTITAP").is_ok_and(|v| v == "1") {
+    if std::env::var("POSTHU_MULTITAP").is_ok_and(|v| v == "1") {
         system.set_multitap(true);
     }
     system
 }
 
 const USAGE: &str = "usage:
-  sgxtool info <file>...
-  sgxtool scan <dir>
-  sgxtool run <file> [frames]
-  sgxtool trace <file> [count] [from-frame] [frame:buttons ...]
-  sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
+  posthu-tool info <file>...
+  posthu-tool scan <dir>
+  posthu-tool run <file> [frames]
+  posthu-tool trace <file> [count] [from-frame] [frame:buttons ...]
+  posthu-tool shot <file> <frames> <out.png> [frame:buttons ...]
     buttons: i ii select run up down left right, joined with +
-  sgxtool sheet <frames> <out.png> <file>... [frame:buttons ...]
-  sgxtool vdc <file> <frames>
-  sgxtool dis <file> <hex-addr> [count] [frames]
-  sgxtool dump <file> <frames> <out-dir> [frame:buttons ...]
-  sgxtool statecheck <file> <frames>
-  sgxtool sweep <dir> <out-dir> [frames]
-  sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]";
+  posthu-tool sheet <frames> <out.png> <file>... [frame:buttons ...]
+  posthu-tool vdc <file> <frames>
+  posthu-tool dis <file> <hex-addr> [count] [frames]
+  posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
+  posthu-tool statecheck <file> <frames>
+  posthu-tool sweep <dir> <out-dir> [frames]
+  posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -152,9 +153,9 @@ fn describe(cart: &Cartridge) -> String {
         cart.bank_count(),
         cart.crc32(),
         match cart.hardware() {
-            sgx_core::cart::Hardware::None => "",
-            sgx_core::cart::Hardware::StreetFighter2 { .. } => "  (Street Fighter II mapper)",
-            sgx_core::cart::Hardware::Populous { .. } => "  (Populous card RAM)",
+            posthu_core::cart::Hardware::None => "",
+            posthu_core::cart::Hardware::StreetFighter2 { .. } => "  (Street Fighter II mapper)",
+            posthu_core::cart::Hardware::Populous { .. } => "  (Populous card RAM)",
         },
         if cart.had_copier_header() {
             "  (copier header stripped)"
@@ -466,7 +467,7 @@ fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), St
         system.run_frame();
         system.drain_audio(&mut samples);
     }
-    let rate = sgx_core::psg::SAMPLE_RATE;
+    let rate = posthu_core::psg::SAMPLE_RATE;
     std::fs::write(out, encode_wav(&samples, rate))
         .map_err(|e| format!("{}: {e}", out.display()))?;
 
