@@ -15,13 +15,13 @@ sweep tool runs an entire card collection headless and reports what works.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/fractal-engine-2.png" height="200" alt="Fractal Engine 2"><br><sub><b>Fractal Engine 2</b> by Chris Covell<br>SuperGrafx, 10.74 MHz mode</sub></td>
+    <td align="center"><img src="docs/images/blockos.png" height="200" alt="Blockos"><br><sub><b>Blockos</b> by Mooz</sub></td>
     <td align="center"><img src="docs/images/echos-quest.png" height="200" alt="Echo's Quest"><br><sub><b>Echo's Quest</b> by Trilinear</sub></td>
     <td align="center"><img src="docs/images/bug-hunt.png" height="200" alt="Bug Hunt"><br><sub><b>Bug Hunt</b> by cabbage (Neo Team)</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/raster-grid.png" height="200" alt="Raster Grid"><br><sub><b>Raster Grid</b> by Chris Covell<br>per-line raster effects</sub></td>
-    <td align="center"><img src="docs/images/blockos.png" height="200" alt="Blockos"><br><sub><b>Blockos</b> by Mooz</sub></td>
+    <td align="center"><img src="docs/images/fractal-engine-2.png" height="200" alt="Fractal Engine 2"><br><sub><b>Fractal Engine 2</b> by Chris Covell<br>SuperGrafx, 10.74 MHz mode</sub></td>
     <td align="center"><img src="docs/images/240p-test-suite.png" height="200" alt="240p Test Suite"><br><sub><b>240p Test Suite</b> by Artemio Urbina<br>7.16 MHz mode</sub></td>
   </tr>
 </table>
