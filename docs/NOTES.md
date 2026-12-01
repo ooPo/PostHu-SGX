@@ -56,6 +56,39 @@ a difference.
 | Power-on VPC | Both VDCs shown, mode 0, no windows | Undefined on hardware; all games set it. |
 | $0E (ST target) | Reads back its value | Flappy Bird SGX saves and restores it in its interrupt handler. |
 
+## CD-ROM²
+
+The drive protocol follows what the System Card BIOS does: selection by a
+write to $1800; phases read from `$1800 & $F8` ($D0 command, $C8 data in,
+$D8 status, $F8 message, $00 bus free); ACK on bit 7 of $1802, with REQ
+dropping while ACK is high; $1808 reads a data byte and acknowledges it.
+The BIOS reads a sector's 2048 bytes from $1808 without checking REQ, so a
+whole sector is made available at once.
+
+### Settled by game or BIOS behaviour
+
+| Behaviour | Evidence |
+|---|---|
+| ADPCM RAM is played low nibble first | Valis II's sample data decodes to a smooth waveform that way in all 16 busy 4 KiB blocks, and to noise the other way. |
+| The ADPCM read pointer is held at the latched address while $180D bit 3 is set; reads then reload the buffer without advancing | The BIOS's `AD_READ` makes one dummy read with bit 3 set and one after clearing it. Without the hold, Ys I & II (J), which keeps graphics in ADPCM RAM, loads every byte one place late. |
+| $180C bit 2 is a momentary write-busy flag, not "DMA enabled" | `AD_TRANS` waits for it to clear while the DMA is still on. |
+| The Super System Card answers $AA $55 $03 at $18C5-$18C7; the US card returns them bit-reversed ($55 $AA $C0) | The US BIOS compares against the reversed values and hard-codes version 3. The Dynastic Hero refuses to start otherwise. |
+| `$D9` (audio end) mode 2 returns its status at once | The BIOS does not wait for it and flushes it when it next finds the drive busy; holding it back hangs The Dynastic Hero. |
+
+### Approximations
+
+| Area | Current choice | Doubt |
+|---|---|---|
+| Seek time | 20 ms plus up to 0.5 s in proportion to the distance; then 1/75 s per sector | Real drives vary; no game seen depends on it yet. |
+| `$D8` byte 1 bit 0 | Play at once; clear = seek and pause | From documentation. |
+| `$D9` modes | 0 stop, 1 repeat, 2 and 3 play once | Mode 2 may also signal the end on hardware. |
+| Sub-channel Q status | 0 playing, 2 paused, 3 stopped | From documentation. |
+| ADPCM half / end | Half while the remaining length is below $8000; end when it reaches 0 (stopping if $180D bit 6) | Exact conditions unverified; no game seen playing ADPCM yet. |
+| Fader ($180F) | Bit 3 starts a fade (bit 2: 2.5 s, else 6 s) of CD audio, or of ADPCM with bit 1 | From documentation. |
+| Mix levels | CD audio and ADPCM at half scale beside the PSG | By ear on real hardware; not measured. |
+| Errors | Reading past the disc gives status $02 | Sense data is all zero. |
+| Not emulated | Arcade Card; Games Express cards | |
+
 ## Audio (PSG): approximations
 
 | Area | Current choice | Doubt |

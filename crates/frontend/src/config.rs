@@ -37,6 +37,12 @@ multitap = false
 
 # Backup RAM (Tennokoe / CD-ROM / Duo), saved per game.
 backup_ram = true
+
+# System Card images for CD-ROM² games (.cue files). Use a Super System Card
+# (version 3.0) to play Super CD-ROM² games too. system_card_us, if set, is
+# used for discs tagged (USA). Paths may be relative to this folder.
+# system_card = bios/Super CD-ROM System (Japan) (v3.0).pce
+# system_card_us = bios/TurboGrafx CD Super System Card (USA) (v3.0).pce
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +78,8 @@ pub struct Settings {
     pub region: RegionSetting,
     pub multitap: bool,
     pub backup_ram: bool,
+    pub system_card: Option<PathBuf>,
+    pub system_card_us: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -83,11 +91,36 @@ impl Default for Settings {
             region: RegionSetting::Auto,
             multitap: false,
             backup_ram: true,
+            system_card: None,
+            system_card_us: None,
         }
     }
 }
 
 impl Settings {
+    /// The System Card for a disc: `system_card_us` for discs tagged
+    /// `(USA)` when set, else `system_card`. Relative paths are resolved
+    /// against the data directory.
+    pub fn system_card_for(&self, cue: &Path, data_dir: &Path) -> Option<PathBuf> {
+        let name = cue
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_uppercase())
+            .unwrap_or_default();
+        let us = name.contains("(USA") || name.contains("(U)");
+        let card = if us {
+            self.system_card_us.as_ref().or(self.system_card.as_ref())
+        } else {
+            self.system_card.as_ref()
+        };
+        card.map(|p| {
+            if p.is_absolute() {
+                p.clone()
+            } else {
+                data_dir.join(p)
+            }
+        })
+    }
+
     /// Parses a settings file. Unknown keys and bad values are reported as
     /// warnings and otherwise ignored.
     pub fn parse(text: &str) -> (Self, Vec<String>) {
@@ -102,7 +135,8 @@ impl Settings {
                 warnings.push(format!("line {}: expected `key = value`", n + 1));
                 continue;
             };
-            let (key, value) = (key.trim(), value.trim().to_ascii_lowercase());
+            let raw_value = value.trim();
+            let (key, value) = (key.trim(), raw_value.to_ascii_lowercase());
             let bool_value = match value.as_str() {
                 "true" | "yes" | "on" | "1" => Some(true),
                 "false" | "no" | "off" | "0" => Some(false),
@@ -139,6 +173,8 @@ impl Settings {
                 .map(|x| s.region = x),
                 "multitap" => bool_value.map(|b| s.multitap = b),
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
+                "system_card" => Some(s.system_card = Some(PathBuf::from(raw_value))),
+                "system_card_us" => Some(s.system_card_us = Some(PathBuf::from(raw_value))),
                 _ => {
                     warnings.push(format!("line {}: unknown setting `{key}`", n + 1));
                     continue;
@@ -238,6 +274,34 @@ mod tests {
         let (s, warnings) = Settings::parse(DEFAULT_SETTINGS);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn system_card_paths_keep_case_and_follow_region() {
+        let (s, warnings) = Settings::parse(
+            "system_card = bios/Super CD-ROM System (Japan).pce\nsystem_card_us = /abs/TG Card (USA).pce\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let data = Path::new("/data");
+        assert_eq!(
+            s.system_card_for(Path::new("Ys (Japan).cue"), data)
+                .unwrap(),
+            Path::new("/data/bios/Super CD-ROM System (Japan).pce")
+        );
+        assert_eq!(
+            s.system_card_for(Path::new("Ys (USA).cue"), data).unwrap(),
+            Path::new("/abs/TG Card (USA).pce")
+        );
+        let (s, _) = Settings::parse("system_card = /j.pce\n");
+        assert_eq!(
+            s.system_card_for(Path::new("Ys (USA).cue"), data).unwrap(),
+            Path::new("/j.pce"),
+            "falls back"
+        );
+        assert_eq!(
+            Settings::default().system_card_for(Path::new("x.cue"), data),
+            None
+        );
     }
 
     #[test]

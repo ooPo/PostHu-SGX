@@ -21,6 +21,23 @@ Of the 674, 46 showed an unchanging picture for the last 10 seconds (title
 screens, menus and board games waiting for input) and about 80 were silent
 (almost all homebrew demos without sound).
 
+## CD-ROM² discs (milestone 8)
+
+Nine discs, each with the matching Super System Card (3.0), run for one
+minute with Run pressed periodically:
+
+| Disc | Result |
+|---|---|
+| Akumajou Dracula X - Chi no Rondo (J) | Intro |
+| Beyond Shadowgate (USA) | Gameplay |
+| Bonk III - Bonk's Big Adventure (USA) | Gameplay |
+| The Dynastic Hero (USA) | Title (after two fixes, see `docs/NOTES.md`) |
+| Garou Densetsu Special (J) | Asks for the Arcade Card (not emulated) |
+| Valis II (J) | Gameplay |
+| Valis III (USA) | Cut-scenes and gameplay |
+| Ys Book I & II (USA) | Intro; its CD audio matches track 21 of the disc |
+| Ys I & II (J) | Gameplay (after the ADPCM read fix) |
+
 ## Known issues
 
 | Image | Symptom | Notes |

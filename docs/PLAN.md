@@ -42,5 +42,7 @@
    slots, settings file, hotkeys (pause, reset, fast-forward, screenshot,
    fullscreen), gamepad support, scaling/aspect/filter options. Debug views
    via `posthu-tool dump` (palette, VRAM tiles and sprite patterns, BG map, SAT).
-8. **CD-ROM².** CD drive + ADPCM + CD-DA, System Card 1.0–3.0 (user-supplied
-   BIOS), then Arcade Card.
+8. **CD-ROM²** ✅ CD images (cue/bin), the CD interface and drive, CD audio,
+   ADPCM, 64 KiB CD RAM, Super System Card RAM; System Card 1.0-3.0 (user
+   supplied). 8 of 9 test discs run; the ninth needs the Arcade Card.
+9. **Next:** Arcade Card; `.chd` images; a CD sweep.

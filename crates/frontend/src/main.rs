@@ -1,8 +1,9 @@
 //! PostHu-SGX: SDL3 desktop app.
 //!
-//!   posthu-sgx <card image>
+//!   posthu-sgx <card image (.pce/.sgx) or CD image (.cue)>
 //!
-//! Dropping a .pce/.sgx file on the window loads it. Settings, backup RAM,
+//! Dropping a file on the window loads it. CD images run with the System
+//! Card set in the settings file. Settings, backup RAM,
 //! save states and screenshots live in the data directory (see `config`).
 //!
 //! Pad (keyboard): arrow keys, X = I, Z = II, Right Shift or Backspace =
@@ -51,7 +52,7 @@ const HELP: &str = "F5 save · F7 load · 0-9 slot · P pause · Tab fast · F3 
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: posthu-sgx <card image (.pce/.sgx)>\n\nkeys: {HELP}");
+        eprintln!("usage: posthu-sgx <card image (.pce/.sgx) or CD image (.cue)>\n\nkeys: {HELP}");
         return ExitCode::FAILURE;
     };
     match run(Path::new(&path)) {
@@ -179,13 +180,27 @@ struct Session {
 
 impl Session {
     fn load(path: &Path, settings: &Settings, data_dir: &Path) -> Result<Self, String> {
-        let mut cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        match settings.region {
-            RegionSetting::Auto => {}
-            RegionSetting::Japan => cart.set_region(Region::Japan),
-            RegionSetting::Usa => cart.set_region(Region::Usa),
-        }
-        let mut system = System::new(cart);
+        let is_cue = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
+        let mut system = if is_cue {
+            let card = settings.system_card_for(path, data_dir).ok_or_else(|| {
+                format!(
+                    "{}: CD games need a System Card; set system_card in {}",
+                    path.display(),
+                    data_dir.join("settings.txt").display()
+                )
+            })?;
+            System::open_cd(&card, path)?
+        } else {
+            let mut cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            match settings.region {
+                RegionSetting::Auto => {}
+                RegionSetting::Japan => cart.set_region(Region::Japan),
+                RegionSetting::Usa => cart.set_region(Region::Usa),
+            }
+            System::new(cart)
+        };
         system.set_multitap(settings.multitap);
         system.set_backup_ram_present(settings.backup_ram);
         let name = path
