@@ -8,6 +8,7 @@
 pub mod bram;
 pub mod cart;
 pub mod cpu;
+pub mod disc;
 pub mod frame;
 pub mod joypad;
 pub mod png;
