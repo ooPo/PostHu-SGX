@@ -3,7 +3,8 @@
 *A Post-Human SuperGrafx Emulator*
 
 PostHu-SGX emulates NEC's PC Engine family: the PC Engine, the TurboGrafx-16
-and the rare SuperGrafx, with its second video chip and priority mixer. It is
+and the rare SuperGrafx, with its second video chip and priority mixer, plus
+the CD-ROM² add-on. It is
 written in Rust from public hardware documentation, with a small, portable
 emulation core, an SDL3 desktop app and a set of command-line tools for
 testing and debugging.
@@ -46,6 +47,9 @@ authors. The programs themselves are not part of this repository.</sub>
   emulation.
 - **Cards:** all HuCard sizes, including the split 384 KiB layout, the
   Street Fighter II' bank switcher and Populous's on-card RAM.
+- **CD-ROM² and Super CD-ROM²:** `.cue`/`.bin` images with your own System
+  Card; the drive, CD audio, ADPCM voice samples and the Super System Card's
+  extra RAM.
 - **Saving:** backup RAM (as on a Duo or with a Tennokoe) saved per game,
   and save states in ten slots per game.
 - **Playing:** keyboard or gamepad, optional five-player multitap, pause,
@@ -60,14 +64,14 @@ authors. The programs themselves are not part of this repository.</sub>
 - **Clean-room and MIT licensed:** written from documentation, not from
   other emulators' source.
 
-Not yet supported: CD-ROM² games and the Arcade Card (CD support is the next
-milestone, see [docs/PLAN.md](docs/PLAN.md)).
+Not yet supported: the Arcade Card (Arcade CD-ROM² games) and `.chd` images.
 
 ## No game data included
 
 This repository contains no ROMs, BIOS images or other copyrighted game data, and
-never will. Supply your own dumps. The `roms/` directory and all card/CD image
-extensions are git-ignored.
+never will. Supply your own dumps, and your own System Card for CD games. The
+`roms/` and `cdroms/` directories and all card and CD image extensions are
+git-ignored.
 
 The emulator is written from public hardware documentation
 ([docs/REFERENCES.md](docs/REFERENCES.md)), not from other emulators' source code.
@@ -87,7 +91,8 @@ cargo test
 cargo run --release -p posthu-sgx -- path/to/game.pce
 ```
 
-`.sgx` files run as SuperGrafx, everything else as PC Engine. Files tagged
+`.sgx` files run as SuperGrafx, `.cue` files as CD-ROM² games (see
+`system_card` below), everything else as PC Engine. Files tagged
 `(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console);
 untagged files are checked for a region test in their boot code.
 
@@ -121,7 +126,10 @@ on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, region (auto / japan / usa),
-  multitap and backup RAM. Written with commented defaults on first run.
+  multitap, backup RAM, and `system_card` (plus optionally
+  `system_card_us`, used for discs tagged `(USA)`): the System Card images
+  CD games run with. Use a Super System Card (3.0) to play Super CD-ROM²
+  games too. Written with commented defaults on first run.
 - `saves/`: backup RAM per game (`<game>.brm`), written whenever a game
   changes it and on exit.
 - `states/`: save states (`<game>.<slot>.state`). States are tied to the
@@ -149,6 +157,7 @@ cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet
 ```
 
 `POSTHU_MULTITAP=1` attaches the multitap in the tools as well.
+`POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue` images.
 `POSTHU_STATS=1` makes the window app print its average frame rate on exit.
 
 ## Tests

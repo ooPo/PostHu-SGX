@@ -173,8 +173,14 @@ impl Settings {
                 .map(|x| s.region = x),
                 "multitap" => bool_value.map(|b| s.multitap = b),
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
-                "system_card" => Some(s.system_card = Some(PathBuf::from(raw_value))),
-                "system_card_us" => Some(s.system_card_us = Some(PathBuf::from(raw_value))),
+                "system_card" => {
+                    s.system_card = Some(PathBuf::from(raw_value));
+                    Some(())
+                }
+                "system_card_us" => {
+                    s.system_card_us = Some(PathBuf::from(raw_value));
+                    Some(())
+                }
                 _ => {
                     warnings.push(format!("line {}: unknown setting `{key}`", n + 1));
                     continue;
