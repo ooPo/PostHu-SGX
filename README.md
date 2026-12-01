@@ -1,9 +1,67 @@
-# supergrafx
+# PostHu-SGX
 
-A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
+*A Post-Human SuperGrafx Emulator*
 
-**Status:** milestone 7 of [docs/PLAN.md](docs/PLAN.md). PC Engine / TurboGrafx-16 and
-SuperGrafx games play with graphics and sound; see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+PostHu-SGX emulates NEC's PC Engine family: the PC Engine, the TurboGrafx-16
+and the rare SuperGrafx, with its second video chip and priority mixer. It is
+written in Rust from public hardware documentation, with a small, portable
+emulation core, an SDL3 desktop app and a set of command-line tools for
+testing and debugging.
+
+The aim is accuracy you can check. The CPU is validated against 209,000
+instruction test vectors; hardware details that the documentation leaves
+open are recorded along with the game whose behaviour settled them; and a
+sweep tool runs an entire card collection headless and reports what works.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/fractal-engine-2.png" height="200" alt="Fractal Engine 2"><br><sub><b>Fractal Engine 2</b> by Chris Covell<br>SuperGrafx, 10.74 MHz mode</sub></td>
+    <td align="center"><img src="docs/images/echos-quest.png" height="200" alt="Echo's Quest"><br><sub><b>Echo's Quest</b> by Trilinear</sub></td>
+    <td align="center"><img src="docs/images/bug-hunt.png" height="200" alt="Bug Hunt"><br><sub><b>Bug Hunt</b> by cabbage (Neo Team)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/raster-grid.png" height="200" alt="Raster Grid"><br><sub><b>Raster Grid</b> by Chris Covell<br>per-line raster effects</sub></td>
+    <td align="center"><img src="docs/images/blockos.png" height="200" alt="Blockos"><br><sub><b>Blockos</b> by Mooz</sub></td>
+    <td align="center"><img src="docs/images/240p-test-suite.png" height="200" alt="240p Test Suite"><br><sub><b>240p Test Suite</b> by Artemio Urbina<br>7.16 MHz mode</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots of freely distributed homebrew, shown with credit to their
+authors. The programs themselves are not part of this repository.</sub>
+
+## Features
+
+- **Three consoles:** PC Engine, TurboGrafx-16 (with region detection, so US
+  cards pass their region check) and SuperGrafx (two VDCs, the HuC6202
+  priority mixer and its windows, 32 KiB RAM).
+- **HuC6280 CPU:** the full instruction set, including block transfers, the
+  `T` flag, the MMU, timer and interrupt controller, with cycle timing and
+  video-chip wait states. Passes 209,000 65C02 test vectors plus its own
+  HuC6280 tests.
+- **Video:** tiled backgrounds with scrolling, 64 sprites in all sizes,
+  priorities and the per-line limit, mid-frame raster effects, VRAM and
+  sprite-table DMA, and all three pixel clocks (256, 341 and 512 wide).
+- **Sound:** the six-channel wavetable PSG with direct sample playback
+  (DDA), noise and LFO, resampled to 48 kHz. The audio clock paces the
+  emulation.
+- **Cards:** all HuCard sizes, including the split 384 KiB layout, the
+  Street Fighter II' bank switcher and Populous's on-card RAM.
+- **Saving:** backup RAM (as on a Duo or with a Tennokoe) saved per game,
+  and save states in ten slots per game.
+- **Playing:** keyboard or gamepad, optional five-player multitap, pause,
+  reset, 4× fast-forward, screenshots, fullscreen, and fit, integer, 4:3 or
+  square-pixel scaling with sharp or smooth filtering.
+- **Compatibility:** in a test collection of 676 unique card images (retail
+  games, translations, hacks, prototypes and homebrew), 674 run. See
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- **Tools:** headless runner, instruction tracer with beam position,
+  disassembler, VRAM, palette and sprite dumps, audio recorder, save-state
+  verifier, and the compatibility sweep with contact sheets.
+- **Clean-room and MIT licensed:** written from documentation, not from
+  other emulators' source.
+
+Not yet supported: CD-ROM² games and the Arcade Card (CD support is the next
+milestone, see [docs/PLAN.md](docs/PLAN.md)).
 
 ## No game data included
 
@@ -100,6 +158,15 @@ cargo test --release
 ```
 
 Without the vectors, the CPU vector test is skipped (it prints a note).
+
+## Documentation
+
+| File | Contents |
+|---|---|
+| [docs/PLAN.md](docs/PLAN.md) | Milestones and ground rules |
+| [docs/NOTES.md](docs/NOTES.md) | Hardware behaviour: what is settled (and by which game), what is approximated |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Sweep results and known issues |
+| [docs/REFERENCES.md](docs/REFERENCES.md) | Documentation the emulator is written from |
 
 ## Layout
 
