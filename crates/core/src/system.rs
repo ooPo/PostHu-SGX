@@ -9,6 +9,7 @@ use crate::cart::{Cartridge, Model};
 use crate::cpu::{self, Cpu};
 use crate::frame::Frame;
 use crate::joypad::Joypad;
+use crate::psg::Psg;
 use crate::vce::Vce;
 use crate::vdc::Vdc;
 
@@ -43,13 +44,15 @@ pub struct Bus {
     pub vdc: Vdc,
     pub vce: Vce,
     pub joypad: Joypad,
-    // Later milestones add: second VDC and VPC, PSG, CD-ROM.
+    pub psg: Psg,
+    // Later milestones add: second VDC and VPC, CD-ROM.
 }
 
 /// Which device an I/O page offset selects.
 enum IoTarget {
     Vdc(u8),
     Vce(u8),
+    Psg(u8),
     Joypad,
     None,
 }
@@ -64,6 +67,7 @@ impl Bus {
             vdc: Vdc::new(),
             vce: Vce::new(),
             joypad,
+            psg: Psg::new(),
         }
     }
 
@@ -83,6 +87,7 @@ impl Bus {
                 },
             },
             0x0400..=0x07FF => IoTarget::Vce(offset as u8 & 7),
+            0x0800..=0x0BFF => IoTarget::Psg(offset as u8 & 0x0F),
             0x1000..=0x13FF => IoTarget::Joypad,
             _ => IoTarget::None,
         }
@@ -109,7 +114,8 @@ impl cpu::Bus for Bus {
             IoTarget::Vdc(port) => self.vdc.read(port),
             IoTarget::Vce(reg) => self.vce.read(reg),
             IoTarget::Joypad => self.joypad.read(),
-            IoTarget::None => 0xFF,
+            // The PSG is write-only (the CPU answers these reads itself).
+            IoTarget::Psg(_) | IoTarget::None => 0xFF,
         }
     }
 
@@ -123,6 +129,7 @@ impl cpu::Bus for Bus {
             0xFF => match self.io_target((addr & 0x1FFF) as u16) {
                 IoTarget::Vdc(port) => self.vdc.write(port, value),
                 IoTarget::Vce(reg) => self.vce.write(reg, value),
+                IoTarget::Psg(reg) => self.psg.write(reg, value),
                 IoTarget::Joypad => self.joypad.write(value),
                 IoTarget::None => {}
             },
@@ -240,6 +247,7 @@ impl System {
     /// once the horizontal blank has passed, and each new line starts by
     /// updating the VDC's counters (which may raise interrupts).
     fn advance(&mut self, master: u32) -> bool {
+        self.bus.psg.run(master);
         self.line_pos += master;
         let mut frame_done = false;
         loop {
@@ -289,6 +297,12 @@ impl System {
                 vce.overscan()
             };
         }
+    }
+
+    /// Moves the audio produced so far into `out`: interleaved stereo
+    /// samples in -1..1 at [`crate::psg::SAMPLE_RATE`].
+    pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        self.bus.psg.drain_samples(out);
     }
 
     pub fn frame(&self) -> &Frame {
@@ -363,6 +377,23 @@ mod tests {
         assert_eq!(a.frame().hash(), b.frame().hash());
         assert_eq!(a.cpu().master_cycles(), b.cpu().master_cycles());
         assert_eq!(a.frame_count(), 5);
+    }
+
+    #[test]
+    fn a_frame_produces_a_frame_of_audio() {
+        let mut system = System::new(cart(Model::PcEngine));
+        let mut audio = Vec::new();
+        for _ in 0..60 {
+            system.run_frame();
+        }
+        system.drain_audio(&mut audio);
+        // 60 frames at 59.826 Hz = 1.003 s of 48 kHz stereo.
+        let expected = 2.0 * 48_000.0 * 60.0 / 59.826;
+        assert!(
+            (audio.len() as f64 - expected).abs() < 4.0,
+            "{}",
+            audio.len()
+        );
     }
 
     #[test]

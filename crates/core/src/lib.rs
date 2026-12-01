@@ -9,6 +9,7 @@ pub mod cart;
 pub mod cpu;
 pub mod frame;
 pub mod joypad;
+pub mod psg;
 pub mod system;
 pub mod vce;
 pub mod vdc;

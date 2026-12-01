@@ -44,6 +44,18 @@ a difference.
 | Status flags are only set when their interrupt is enabled | Son Son II's vblank handler tests RR first with raster interrupts off; a stale RR sends it down the wrong path and the game never starts. |
 | SATB DMA completion is a separate, later interrupt from vblank | Kore ga Pro Yakyuu '90 waits for a DS-only interrupt; when DS arrived with VD it never left its first state. |
 
+## Audio (PSG): approximations
+
+| Area | Current choice | Doubt |
+|---|---|---|
+| Volume curve | 1.5 dB per channel-volume step, 3 dB per main/balance step; no hard mute at 0 | Exact curve and whether 0 mutes are unverified. |
+| Noise | 15-bit LFSR; period (31 − freq) × 64 PSG clocks (32 at freq 31) | Polynomial and rate need checking against recordings. |
+| LFO | Channel 2 steps at its period × LFO frequency (0 = 256); its centred sample, shifted by 0/4/8 bits for modes 1/2/3, is added to channel 1's period | Shift amounts and rate are from memory of the docs, not verified. |
+| Waveform writes | Accepted whenever DDA is off, even while the channel plays | Hardware may ignore writes while the channel is on. |
+| Write-pointer reset | Writing $0804 with DDA on and the channel off | Matches the usual driver sequence ($40 then $00). |
+| Output | Each channel centred on 0 (silent when off); box-filtered to 48 kHz, DC-blocked, mix gain 1/3 with clamp | Real output is unipolar with an analogue filter; switching channels on/off can click slightly differently. |
+| Timing | Synthesis catches up on each register write, so writes take effect at instruction granularity | Sub-instruction timing is not modelled (inaudible). |
+
 ## Input
 
 - A five-player multitap is attached by default; the frontend drives pad 1.

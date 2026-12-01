@@ -7,12 +7,14 @@
 //! Pad: arrow keys, Z = II, X = I, Right Shift or Backspace = Select,
 //! Enter = Run.
 
+use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use sdl3::event::Event;
 use sdl3::keyboard::{KeyboardState, Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::video::WindowContext;
 use sgx_core::joypad::buttons;
+use sgx_core::psg::SAMPLE_RATE;
 use sgx_core::{Cartridge, System};
 use std::path::Path;
 use std::process::ExitCode;
@@ -23,6 +25,59 @@ const FRAME_TIME: Duration = Duration::from_nanos(16_715_140);
 /// The console's picture is shown at 4:3 regardless of the active pixel clock.
 const DISPLAY_ASPECT: f32 = 4.0 / 3.0;
 const INITIAL_SCALE: u32 = 3;
+/// Audio kept queued ahead of the device, in output frames (~50 ms). More
+/// adds latency; less risks gaps when a frame takes long to draw.
+const AUDIO_QUEUE_FRAMES: usize = 2400;
+
+/// Plays the emulator's audio. Emulation waits whenever enough audio is
+/// queued, so the sound card's clock sets the speed.
+struct Audio {
+    stream: AudioStreamOwner,
+    buffer: Vec<f32>,
+}
+
+impl Audio {
+    fn open(sdl: &sdl3::Sdl) -> Result<Self, String> {
+        let spec = AudioSpec {
+            freq: Some(SAMPLE_RATE as i32),
+            channels: Some(2),
+            format: Some(AudioFormat::f32_sys()),
+        };
+        let device = sdl
+            .audio()
+            .and_then(|a| a.open_playback_device(&spec))
+            .map_err(|e| e.to_string())?;
+        let stream = device
+            .open_device_stream(Some(&spec))
+            .map_err(|e| e.to_string())?;
+        stream.resume().map_err(|e| e.to_string())?;
+        Ok(Self {
+            stream,
+            buffer: Vec::new(),
+        })
+    }
+
+    /// Queues the samples produced by the last frame.
+    fn push(&mut self, system: &mut System) {
+        self.buffer.clear();
+        system.drain_audio(&mut self.buffer);
+        if let Err(e) = self.stream.put_data_f32(&self.buffer) {
+            eprintln!("audio: {e}");
+        }
+    }
+
+    /// Waits until the queue has drained to the target level.
+    fn wait(&self) {
+        let target = (AUDIO_QUEUE_FRAMES * 2 * size_of::<f32>()) as i32;
+        while self.stream.queued_bytes().is_ok_and(|q| q > target) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn clear(&self) {
+        let _ = self.stream.clear();
+    }
+}
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
@@ -137,7 +192,15 @@ fn run(path: &Path) -> Result<(), String> {
         size: (0, 0),
     };
     let mut events = sdl.event_pump().map_err(|e| e.to_string())?;
+    let mut audio = match Audio::open(&sdl) {
+        Ok(audio) => Some(audio),
+        Err(e) => {
+            eprintln!("no audio ({e}); running without sound");
+            None
+        }
+    };
 
+    let started = Instant::now();
     let mut next_frame = Instant::now();
     'running: loop {
         for event in events.poll_iter() {
@@ -154,6 +217,9 @@ fn run(path: &Path) -> Result<(), String> {
                     match load(dropped) {
                         Ok(s) => {
                             system = s;
+                            if let Some(audio) = &audio {
+                                audio.clear();
+                            }
                             let _ = canvas
                                 .window_mut()
                                 .set_title(&window_title(dropped, &system));
@@ -177,7 +243,15 @@ fn run(path: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         canvas.present();
 
-        // Pace to the console's frame rate; audio will drive timing once it exists.
+        if let Some(audio) = &mut audio {
+            audio.push(&mut system);
+            audio.wait();
+            continue;
+        }
+
+        // Without audio, pace to the console's frame rate with a timer.
+        let mut discard = Vec::new();
+        system.drain_audio(&mut discard);
         next_frame += FRAME_TIME;
         let now = Instant::now();
         if next_frame > now {
@@ -185,6 +259,14 @@ fn run(path: &Path) -> Result<(), String> {
         } else if now - next_frame > FRAME_TIME * 4 {
             next_frame = now; // fell far behind (e.g. window dragged): don't race to catch up
         }
+    }
+    if std::env::var_os("SGX_STATS").is_some() {
+        let secs = started.elapsed().as_secs_f64();
+        let frames = system.frame_count();
+        eprintln!(
+            "{frames} frames in {secs:.2} s = {:.2} fps",
+            frames as f64 / secs
+        );
     }
     Ok(())
 }

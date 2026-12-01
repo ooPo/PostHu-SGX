@@ -27,8 +27,9 @@
 3. **Timing and input** ✅ VDC/VCE wait cycles, line timing from the VDC's
    horizontal registers, interrupt-mask latency, multitap. PadTest passes;
    four games fixed by hardware-behaviour corrections (see `docs/NOTES.md`).
-4. **Audio.** PSG (6 wavetable channels, noise, LFO), resampling to SDL3
-   audio; audio drives frame pacing. HES rips as audio tests.
+4. **Audio** ✅ PSG (6 wavetable channels, DDA, noise, LFO, stereo
+   volume), box-filtered to 48 kHz; SDL3 playback paces emulation.
+   `sgxtool wav` records audio with level statistics.
 5. **SuperGrafx.** Second VDC, HuC6202 VPC priority/windows, 32 KiB RAM.
    Targets: the 7 retail SuperGrafx titles.
 6. **Compatibility sweep.** `sgxtool` boots every image for N frames, flags

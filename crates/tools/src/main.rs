@@ -11,6 +11,8 @@
 //!                                  input holds buttons (e.g. `120:run`,
 //!                                  `300:down+i`) for 6 frames from that frame
 //!   sgxtool vdc <file> <frames>    dump VDC registers after some frames
+//!   sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]
+//!                                  record audio and print level statistics
 //!   sgxtool sheet <frames> <out.png> <file>...
 //!                                  run each image and tile the last frames
 
@@ -40,7 +42,8 @@ const USAGE: &str = "usage:
   sgxtool shot <file> <frames> <out.png> [frame:buttons ...]
     buttons: i ii select run up down left right, joined with +
   sgxtool sheet <frames> <out.png> <file>...
-  sgxtool vdc <file> <frames>";
+  sgxtool vdc <file> <frames>
+  sgxtool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -79,6 +82,10 @@ fn main() -> ExitCode {
         },
         Some("vdc") if args.len() == 3 => match args[2].parse::<u64>() {
             Ok(frames) => vdc_dump(Path::new(&args[1]), frames),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
+        Some("wav") if args.len() >= 4 => match args[2].parse::<u64>() {
+            Ok(frames) => wav(Path::new(&args[1]), frames, Path::new(&args[3]), &args[4..]),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
         },
         _ => Err(USAGE.to_string()),
@@ -357,6 +364,68 @@ fn vdc_dump(path: &Path, frames: u64) -> Result<(), String> {
         vdc.display_width(),
         vdc.hblank_dots(),
         system.bus().vce.dot_clock()
+    );
+    Ok(())
+}
+
+/// 16-bit stereo PCM WAV file.
+fn encode_wav(samples: &[f32], rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + data_len).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes()); // PCM
+    out.extend(2u16.to_le_bytes()); // stereo
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 4).to_le_bytes());
+    out.extend(4u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(data_len.to_le_bytes());
+    for s in samples {
+        out.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    out
+}
+
+fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
+    let inputs = parse_inputs(inputs)?;
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = new_system(cart);
+    let mut samples = Vec::new();
+    for n in 0..frames {
+        system.set_pad(0, held(&inputs, n));
+        system.run_frame();
+        system.drain_audio(&mut samples);
+    }
+    let rate = sgx_core::psg::SAMPLE_RATE;
+    std::fs::write(out, encode_wav(&samples, rate))
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+
+    // Per-second RMS (dBFS) and overall peak, to see whether sound is present.
+    let per_second: Vec<String> = samples
+        .chunks(rate as usize * 2)
+        .map(|c| {
+            let rms = (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt();
+            if rms > 0.0 {
+                format!("{:.0}", 20.0 * rms.log10())
+            } else {
+                "-inf".into()
+            }
+        })
+        .collect();
+    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let clipped = samples.iter().filter(|s| s.abs() >= 0.999).count();
+    println!(
+        "{:.1} s, {} Hz stereo -> {}\npeak {:.3}, clipped samples {}\nRMS dBFS per second: {}",
+        samples.len() as f32 / 2.0 / rate as f32,
+        rate,
+        out.display(),
+        peak,
+        clipped,
+        per_second.join(" ")
     );
     Ok(())
 }
