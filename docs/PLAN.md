@@ -49,4 +49,5 @@
    versions of the test discs.
 10. **Arcade Card and 6-button pad** ✅ All 9 test discs run; PadTest
     recognises the Avenue Pad 6.
-11. **Next:** CI; a CD sweep; accuracy follow-ups.
+11. **Next:** a CD sweep; accuracy follow-ups; app usability. CI waits until
+    the repository is public (Linux and macOS, CPU vectors cached and pinned).
