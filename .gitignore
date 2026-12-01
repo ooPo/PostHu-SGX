@@ -2,8 +2,9 @@
 .DS_Store
 
 # --- Copyrighted material: never commit ---
-# Local ROM / BIOS collection
+# Local ROM / BIOS / CD image collections
 /roms/
+/cdroms/
 # HuCard / SuperGrafx images, HES rips, CD images, anywhere in the tree
 *.pce
 *.PCE
