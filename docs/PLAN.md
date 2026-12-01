@@ -16,10 +16,10 @@
 
 0. **Scaffold** ✅ Cargo workspace, MIT license, card loader (copier-header
    strip, `.sgx` detection), SDL3 window with test pattern, `sgxtool`.
-1. **HuC6280 CPU.** All opcodes, MPR banking, timer, IRQ controller,
+1. **HuC6280 CPU** ✅ All opcodes, MPR banking, timer, IRQ controller,
    speed switch, block transfers, `T` flag, `ST0/1/2`. Disassembler and trace
    log. Validate against the 65C02 single-step tests plus our own tests for the
-   HuC6280-only instructions.
+   HuC6280-only instructions. Open questions: `docs/NOTES.md`.
 2. **Video (PC Engine).** One HuC6270 VDC + HuC6260 VCE, scanline renderer,
    vblank/RCR interrupts, VRAM–VRAM and SATB DMA. Targets: 240p Test Suite,
    Color test, simple games boot.

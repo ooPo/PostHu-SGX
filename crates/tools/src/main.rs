@@ -3,7 +3,9 @@
 //!   sgxtool info <file>...         show what the loader makes of each image
 //!   sgxtool scan <dir>             load every image under a directory, summarise
 //!   sgxtool run <file> [frames]    run headless, print the final frame hash
+//!   sgxtool trace <file> [count]   print each CPU instruction as it executes
 
+use sgx_core::cpu::disassemble;
 use sgx_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,17 +13,19 @@ use std::process::ExitCode;
 const USAGE: &str = "usage:
   sgxtool info <file>...
   sgxtool scan <dir>
-  sgxtool run <file> [frames]";
+  sgxtool run <file> [frames]
+  sgxtool trace <file> [count]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("info") if args.len() > 1 => info(&args[1..]),
         Some("scan") if args.len() == 2 => scan(Path::new(&args[1])),
-        Some("run") if (2..=3).contains(&args.len()) => {
+        Some(cmd @ ("run" | "trace")) if (2..=3).contains(&args.len()) => {
             match args.get(2).map(|n| n.parse::<u64>()).transpose() {
-                Ok(frames) => run(Path::new(&args[1]), frames.unwrap_or(60)),
-                Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+                Ok(n) if cmd == "run" => run(Path::new(&args[1]), n.unwrap_or(60)),
+                Ok(n) => trace(Path::new(&args[1]), n.unwrap_or(100)),
+                Err(_) => Err(format!("count must be a number, got {:?}", args[2])),
             }
         }
         _ => Err(USAGE.to_string()),
@@ -144,5 +148,31 @@ fn run(path: &Path, frames: u64) -> Result<(), String> {
         f.height(),
         f.hash()
     );
+    Ok(())
+}
+
+fn trace(path: &Path, count: u64) -> Result<(), String> {
+    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut system = System::new(cart);
+    for _ in 0..count {
+        let cpu = system.cpu();
+        let insn = disassemble(cpu.pc, |a| system.peek_logical(a));
+        let bytes: Vec<String> = insn.bytes.iter().map(|b| format!("{b:02X}")).collect();
+        let mpr: Vec<String> = cpu.mpr.iter().map(|m| format!("{m:02X}")).collect();
+        println!(
+            "{:04X}  {:<20} {:<28} A:{:02X} X:{:02X} Y:{:02X} S:{:02X} P:{:02X} MPR:{} {}",
+            insn.addr,
+            bytes.join(" "),
+            insn.text,
+            cpu.a,
+            cpu.x,
+            cpu.y,
+            cpu.s,
+            cpu.p,
+            mpr.join(","),
+            if cpu.high_speed() { "fast" } else { "slow" },
+        );
+        system.step_instruction();
+    }
     Ok(())
 }

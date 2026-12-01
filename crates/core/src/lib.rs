@@ -6,6 +6,7 @@
 //! Written from public hardware documentation only; see `docs/REFERENCES.md`.
 
 pub mod cart;
+pub mod cpu;
 pub mod frame;
 pub mod system;
 

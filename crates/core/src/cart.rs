@@ -60,6 +60,8 @@ pub struct Cartridge {
     rom: Vec<u8>,
     model: Model,
     had_copier_header: bool,
+    /// ROM offset for each of the 128 card banks ($00-$7F).
+    bank_map: [usize; 128],
 }
 
 impl fmt::Debug for Cartridge {
@@ -86,10 +88,12 @@ impl Cartridge {
         if bytes.len() > MAX_ROM_SIZE {
             return Err(CartError::TooLarge(bytes.len()));
         }
+        let bank_map = bank_map(bytes.len().div_ceil(BANK_SIZE));
         Ok(Self {
             rom: bytes,
             model,
             had_copier_header,
+            bank_map,
         })
     }
 
@@ -128,6 +132,44 @@ impl Cartridge {
     pub fn crc32(&self) -> u32 {
         crc32(&self.rom)
     }
+
+    /// Reads card bank `bank` ($00-$7F) at `offset` within the bank.
+    #[inline]
+    pub fn read(&self, bank: u8, offset: u16) -> u8 {
+        let base = self.bank_map[usize::from(bank & 0x7F)];
+        // A partial final bank reads as open bus.
+        self.rom
+            .get(base + usize::from(offset & 0x1FFF))
+            .copied()
+            .unwrap_or(0xFF)
+    }
+}
+
+/// Maps the 128 card banks onto a ROM of `banks` banks.
+///
+/// Power-of-two ROMs simply mirror. Other sizes are built from two chips: the
+/// largest power-of-two part decoded at $00-$3F and the remainder at $40-$7F,
+/// each mirrored within its half (e.g. 384 KiB = 256 KiB + 128 KiB).
+/// ROMs over 1 MiB show their first 1 MiB until a mapper is implemented.
+fn bank_map(banks: usize) -> [usize; 128] {
+    let mut map = [0; 128];
+    if banks.is_power_of_two() || banks >= 128 {
+        let span = banks.min(128);
+        for (b, entry) in map.iter_mut().enumerate() {
+            *entry = (b % span) * BANK_SIZE;
+        }
+    } else {
+        let first = 1 << banks.ilog2();
+        let rest = banks - first;
+        for (b, entry) in map.iter_mut().enumerate() {
+            *entry = if b < 64 {
+                b % first
+            } else {
+                first + (b - 64) % rest
+            } * BANK_SIZE;
+        }
+    }
+    map
 }
 
 #[derive(Debug)]
@@ -215,6 +257,32 @@ mod tests {
             Cartridge::model_for_path(Path::new("noext")),
             Model::PcEngine
         );
+    }
+
+    #[test]
+    fn power_of_two_roms_mirror() {
+        let mut rom = vec![0; BANK_SIZE * 32];
+        rom[BANK_SIZE * 31] = 0xAB;
+        let cart = Cartridge::from_bytes(rom, Model::PcEngine).unwrap();
+        assert_eq!(cart.read(31, 0), 0xAB);
+        assert_eq!(cart.read(63, 0), 0xAB);
+        assert_eq!(cart.read(127, 0), 0xAB);
+    }
+
+    #[test]
+    fn split_384k_layout() {
+        // 48 banks, each filled with its own index.
+        let rom: Vec<u8> = (0..48u8)
+            .flat_map(|b| std::iter::repeat_n(b, BANK_SIZE))
+            .collect();
+        let cart = Cartridge::from_bytes(rom, Model::PcEngine).unwrap();
+        assert_eq!(cart.read(0x00, 0), 0);
+        assert_eq!(cart.read(0x1F, 0), 31);
+        assert_eq!(cart.read(0x20, 0), 0, "first 256 KiB mirrored at $20-$3F");
+        assert_eq!(cart.read(0x40, 0), 32, "last 128 KiB at $40");
+        assert_eq!(cart.read(0x4F, 0), 47);
+        assert_eq!(cart.read(0x50, 0), 32, "and mirrored");
+        assert_eq!(cart.read(0x7F, 0x1FFF), 47);
     }
 
     #[test]

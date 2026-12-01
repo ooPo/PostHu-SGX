@@ -2,8 +2,8 @@
 
 A PC Engine / TurboGrafx-16 / SuperGrafx emulator written in Rust.
 
-**Status:** early scaffolding (milestone 0 of [docs/PLAN.md](docs/PLAN.md)). Cards load, but
-no CPU or video emulation exists yet: the window shows a test pattern.
+**Status:** milestone 1 of [docs/PLAN.md](docs/PLAN.md). The HuC6280 CPU runs games' code,
+but there is no video yet: the window shows a test pattern.
 
 ## No game data included
 
@@ -38,7 +38,17 @@ file on the window to load it.
 cargo run -p sgx-tools -- info game.pce        # what the loader sees
 cargo run -p sgx-tools -- scan roms/           # load every image in a folder
 cargo run -p sgx-tools -- run game.pce 600     # headless, prints final frame hash
+cargo run -p sgx-tools -- trace game.pce 200   # CPU instruction trace from reset
 ```
+
+## Tests
+
+```sh
+scripts/fetch-cpu-tests.sh   # once: ~100 MB of 65C02 test vectors into tests/external/
+cargo test --release
+```
+
+Without the vectors, the CPU vector test is skipped (it prints a note).
 
 ## Layout
 
