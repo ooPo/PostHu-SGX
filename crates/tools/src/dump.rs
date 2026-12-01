@@ -124,5 +124,14 @@ pub fn dump(system: &System, dir: &Path) -> Result<(), String> {
         let path = dir.join(format!("{prefix}sat.txt"));
         std::fs::write(&path, sat_text(vdc)).map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    if let Some(cd) = &bus.cd {
+        for (name, data) in [
+            ("adpcm_ram.bin", cd.adpcm.ram()),
+            ("cd_ram.bin", &cd.ram[..]),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
     Ok(())
 }

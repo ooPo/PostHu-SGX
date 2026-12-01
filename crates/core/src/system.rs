@@ -6,8 +6,10 @@
 //! interrupt controller are inside the HuC6280 and live in [`Cpu`].
 
 use crate::bram::BackupRam;
-use crate::cart::{Cartridge, Model};
+use crate::cart::{Cartridge, Hardware, Model};
+use crate::cd::CdUnit;
 use crate::cpu::{self, Cpu};
+use crate::disc::Disc;
 use crate::frame::Frame;
 use crate::joypad::Joypad;
 use crate::psg::Psg;
@@ -82,6 +84,8 @@ pub struct Bus {
     /// Backup RAM at bank $F7 (present unless removed with
     /// [`System::set_backup_ram_present`]).
     pub bram: Option<BackupRam>,
+    /// The CD-ROM² unit, when attached ([`System::attach_cd`]).
+    pub cd: Option<CdUnit>,
     // A later milestone adds the CD-ROM unit.
 }
 
@@ -122,6 +126,7 @@ impl Bus {
             joypad,
             psg: Psg::new(),
             bram: Some(BackupRam::new()),
+            cd: None,
         }
     }
 
@@ -157,6 +162,9 @@ impl Bus {
         match bank {
             0x00..=0x7F => self.cart.read(bank, offset),
             0xF7 => self.bram.as_ref().map_or(0xFF, |b| b.read(offset)),
+            0x80..=0x87 => self.cd.as_ref().map_or(0xFF, |cd| {
+                cd.ram[usize::from(bank - 0x80) * 0x2000 + usize::from(offset)]
+            }),
             0xF8..=0xFB => self.ram[self.ram_index(bank, offset)],
             _ => 0xFF,
         }
@@ -174,7 +182,13 @@ impl cpu::Bus for Bus {
             IoTarget::Vpc(reg) => self.sgx.as_ref().map_or(0xFF, |s| s.vpc.read(reg)),
             IoTarget::Vce(reg) => self.vce.read(reg),
             IoTarget::Joypad => self.joypad.read(),
-            IoTarget::Cd(offset) => self.bram.as_mut().map_or(0xFF, |b| b.read_control(offset)),
+            IoTarget::Cd(offset) => {
+                let bram = self.bram.as_mut().map_or(0xFF, |b| b.read_control(offset));
+                match &mut self.cd {
+                    Some(cd) => cd.read(offset),
+                    None => bram,
+                }
+            }
             // The PSG is write-only (the CPU answers these reads itself).
             IoTarget::Psg(_) | IoTarget::None => 0xFF,
         }
@@ -187,6 +201,11 @@ impl cpu::Bus for Bus {
             0xF7 => {
                 if let Some(b) = &mut self.bram {
                     b.write((addr & 0x1FFF) as u16, value);
+                }
+            }
+            0x80..=0x87 => {
+                if let Some(cd) = &mut self.cd {
+                    cd.ram[usize::from(bank - 0x80) * 0x2000 + (addr & 0x1FFF) as usize] = value;
                 }
             }
             0xF8..=0xFB => {
@@ -212,6 +231,9 @@ impl cpu::Bus for Bus {
                     if let Some(b) = &mut self.bram {
                         b.write_control(offset, value);
                     }
+                    if let Some(cd) = &mut self.cd {
+                        cd.write(offset, value);
+                    }
                 }
                 IoTarget::None => {}
             },
@@ -222,7 +244,13 @@ impl cpu::Bus for Bus {
     fn irq_lines(&mut self) -> u8 {
         // Both VDCs drive the IRQ1 line.
         let vdc2 = self.sgx.as_ref().is_some_and(|s| s.vdc2.irq());
-        if self.vdc.irq() || vdc2 { cpu::IRQ1 } else { 0 }
+        let irq1 = if self.vdc.irq() || vdc2 { cpu::IRQ1 } else { 0 };
+        let irq2 = if self.cd.as_ref().is_some_and(CdUnit::irq) {
+            cpu::IRQ2
+        } else {
+            0
+        };
+        irq1 | irq2
     }
 
     fn write_vdc_direct(&mut self, port: u8, value: u8) {
@@ -312,9 +340,16 @@ impl System {
         let cart = self.bus.cart.clone();
         let bram = self.bus.bram.take();
         let multitap = self.bus.joypad.multitap();
+        let mut old_cd = self.bus.cd.take();
         *self = System::new(cart);
         self.bus.bram = bram;
         self.bus.joypad.set_multitap(multitap);
+        if let Some(old) = &mut old_cd {
+            self.attach_cd(None);
+            if let Some(cd) = &mut self.bus.cd {
+                cd.take_disc_from(old);
+            }
+        }
     }
 
     /// The loaded card.
@@ -352,6 +387,9 @@ impl System {
         let mut restored: System =
             bincode::deserialize(&data[header..]).map_err(|_| StateError::Corrupt)?;
         restored.bus.cart.attach_rom_from(&self.bus.cart);
+        if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
+            new.take_disc_from(old);
+        }
         restored.bus.vce.rebuild_rgb();
         let (width, height) = (restored.frame.width(), restored.frame.height());
         restored.frame = std::mem::take(&mut self.frame);
@@ -421,6 +459,9 @@ impl System {
     /// updating the VDC's counters (which may raise interrupts).
     fn advance(&mut self, master: u32) -> bool {
         self.bus.psg.run(master);
+        if let Some(cd) = &mut self.bus.cd {
+            cd.run(master);
+        }
         self.line_pos += master;
         let mut frame_done = false;
         loop {
@@ -501,7 +542,33 @@ impl System {
     /// Moves the audio produced so far into `out`: interleaved stereo
     /// samples in -1..1 at [`crate::psg::SAMPLE_RATE`].
     pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        let start = out.len();
         self.bus.psg.drain_samples(out);
+        if let Some(cd) = &mut self.bus.cd {
+            cd.mix_into(&mut out[start..]);
+        }
+    }
+
+    /// Loads a CD game: the System Card image becomes the card and the
+    /// disc goes in an attached CD-ROM² unit.
+    pub fn open_cd(system_card: &std::path::Path, cue: &std::path::Path) -> Result<Self, String> {
+        let cart =
+            Cartridge::load(system_card).map_err(|e| format!("{}: {e}", system_card.display()))?;
+        let disc = Disc::open(cue).map_err(|e| format!("{}: {e}", cue.display()))?;
+        let mut system = System::new(cart);
+        system.attach_cd(Some(disc));
+        Ok(system)
+    }
+
+    /// Attaches a CD-ROM² unit with `disc` in it. The card should be a
+    /// System Card; the Super System Card's extra RAM is detected from it.
+    pub fn attach_cd(&mut self, disc: Option<Disc>) {
+        let super_card = match self.bus.cart.hardware() {
+            Hardware::SuperSystemCard { us, .. } => Some(*us),
+            _ => None,
+        };
+        self.bus.cd = Some(CdUnit::new(disc, super_card));
+        self.bus.joypad.set_cd_attached(true);
     }
 
     pub fn frame(&self) -> &Frame {

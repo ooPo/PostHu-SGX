@@ -19,7 +19,7 @@
 //!                                          disassemble at a logical address
 //! posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
 //!                                          palette, VRAM tiles/sprites, BG map,
-//!                                          sprite table
+//!                                          sprite table (and CD/ADPCM RAM)
 //! posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]
 //!                                          record audio, print levels
 //! posthu-tool statecheck <file> <frames>   check a restored state runs identically
@@ -38,10 +38,25 @@ use posthu_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Builds a system, applying options from the environment:
-/// `POSTHU_MULTITAP=1` attaches the multitap.
-fn new_system(cart: Cartridge) -> System {
-    let mut system = System::new(cart);
+/// Loads a card image, or a `.cue` CD image with the System Card named by
+/// `POSTHU_BIOS`.
+fn load_system(path: &Path) -> Result<System, String> {
+    let is_cue = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
+    let system = if is_cue {
+        let bios = std::env::var_os("POSTHU_BIOS")
+            .ok_or("CD images need a System Card: set POSTHU_BIOS to its path")?;
+        System::open_cd(Path::new(&bios), path)?
+    } else {
+        System::new(Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
+    };
+    Ok(configure(system))
+}
+
+/// Applies options from the environment: `POSTHU_MULTITAP=1` attaches the
+/// multitap.
+fn configure(mut system: System) -> System {
     if std::env::var("POSTHU_MULTITAP").is_ok_and(|v| v == "1") {
         system.set_multitap(true);
     }
@@ -156,6 +171,7 @@ fn describe(cart: &Cartridge) -> String {
             posthu_core::cart::Hardware::None => "",
             posthu_core::cart::Hardware::StreetFighter2 { .. } => "  (Street Fighter II mapper)",
             posthu_core::cart::Hardware::Populous { .. } => "  (Populous card RAM)",
+            posthu_core::cart::Hardware::SuperSystemCard { .. } => "  (Super System Card RAM)",
         },
         if cart.had_copier_header() {
             "  (copier header stripped)"
@@ -245,9 +261,8 @@ fn scan(dir: &Path) -> Result<(), String> {
 }
 
 fn run(path: &Path, frames: u64) -> Result<(), String> {
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    println!("{}", describe(&cart));
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
+    println!("{}", describe(system.cartridge()));
     for _ in 0..frames {
         system.run_frame();
     }
@@ -264,8 +279,7 @@ fn run(path: &Path, frames: u64) -> Result<(), String> {
 
 fn trace(path: &Path, count: u64, skip: u64, inputs: &[String]) -> Result<(), String> {
     let inputs = parse_inputs(inputs)?;
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     for n in 0..skip {
         system.set_pad(0, held(&inputs, n));
         system.run_frame();
@@ -339,8 +353,7 @@ fn held(inputs: &[(u64, u8)], n: u64) -> u8 {
 
 fn shot(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
     let inputs = parse_inputs(inputs)?;
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     for n in 0..frames {
         system.set_pad(0, held(&inputs, n));
         system.run_frame();
@@ -367,8 +380,7 @@ fn sheet(frames: u64, out: &Path, args: &[String]) -> Result<(), String> {
     let mut finals = Vec::new();
     for (i, p) in paths.iter().enumerate() {
         let path = Path::new(p);
-        let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut system = new_system(cart);
+        let mut system = load_system(path)?;
         for n in 0..frames {
             system.set_pad(0, held(&inputs, n));
             system.run_frame();
@@ -390,8 +402,7 @@ fn vdc_dump(path: &Path, frames: u64) -> Result<(), String> {
         "MAWR", "MARR", "VWR", "-", "-", "CR", "RCR", "BXR", "BYR", "MWR", "HSR", "HDR", "VPR",
         "VDW", "VCR", "DCR", "SOUR", "DESR", "LENR", "SATB",
     ];
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     for _ in 0..frames {
         system.run_frame();
     }
@@ -459,8 +470,7 @@ fn encode_wav(samples: &[f32], rate: u32) -> Vec<u8> {
 
 fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
     let inputs = parse_inputs(inputs)?;
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     let mut samples = Vec::new();
     for n in 0..frames {
         system.set_pad(0, held(&inputs, n));
@@ -498,8 +508,7 @@ fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), St
 }
 
 fn dis(path: &Path, mut addr: u16, count: u64, frames: u64) -> Result<(), String> {
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     for _ in 0..frames {
         system.run_frame();
     }
@@ -513,8 +522,7 @@ fn dis(path: &Path, mut addr: u16, count: u64, frames: u64) -> Result<(), String
 }
 
 fn state_check(path: &Path, frames: u64) -> Result<(), String> {
-    let load = || Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()));
-    let mut a = new_system(load()?);
+    let mut a = load_system(path)?;
     // Press Run now and then so the game gets past its title screen.
     let pad = |n: u64| if n % 120 < 6 { buttons::RUN } else { 0 };
     for n in 0..frames / 2 {
@@ -522,7 +530,7 @@ fn state_check(path: &Path, frames: u64) -> Result<(), String> {
         a.run_frame();
     }
     let state = a.save_state();
-    let mut b = new_system(load()?);
+    let mut b = load_system(path)?;
     b.load_state(&state).map_err(|e| e.to_string())?;
     for n in frames / 2..frames {
         a.set_pad(0, pad(n));
@@ -543,8 +551,7 @@ fn state_check(path: &Path, frames: u64) -> Result<(), String> {
 
 fn dump_command(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
     let inputs = parse_inputs(inputs)?;
-    let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut system = new_system(cart);
+    let mut system = load_system(path)?;
     for n in 0..frames {
         system.set_pad(0, held(&inputs, n));
         system.run_frame();

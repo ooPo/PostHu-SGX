@@ -89,6 +89,10 @@ pub enum Hardware {
     StreetFighter2 { page: u8 },
     /// Populous: 32 KiB of RAM at banks $40-$43.
     Populous { ram: Vec<u8> },
+    /// Super System Card (CD-ROM² System 3.0): 192 KiB of RAM at $68-$7F.
+    /// `us` marks the TurboGrafx-CD version, whose card bus is wired
+    /// bit-reversed: registers on the card read back reversed.
+    SuperSystemCard { ram: Vec<u8>, us: bool },
 }
 
 fn empty_bank_map() -> [usize; 128] {
@@ -100,6 +104,10 @@ const SF2_SIZE: usize = 0x28_0000;
 /// CRC-32s of Populous dumps, which need the on-card RAM.
 const POPULOUS_CRCS: &[u32] = &[0x083C_956A];
 const POPULOUS_RAM_BANKS: std::ops::RangeInclusive<u8> = 0x40..=0x43;
+/// CRC-32s of Super System Card (3.0) dumps.
+const SUPER_SYSTEM_CARD_JP: u32 = 0x6D9A_73EF;
+const SUPER_SYSTEM_CARD_US: u32 = 0x2B5B_75FE;
+const SUPER_RAM_BANKS: std::ops::RangeInclusive<u8> = 0x68..=0x7F;
 
 impl fmt::Debug for Cartridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -131,6 +139,11 @@ impl Cartridge {
         } else if POPULOUS_CRCS.contains(&crc32(&bytes)) {
             Hardware::Populous {
                 ram: vec![0; 0x8000],
+            }
+        } else if let crc @ (SUPER_SYSTEM_CARD_JP | SUPER_SYSTEM_CARD_US) = crc32(&bytes) {
+            Hardware::SuperSystemCard {
+                ram: vec![0; 0x3_0000],
+                us: crc == SUPER_SYSTEM_CARD_US,
             }
         } else {
             Hardware::None
@@ -242,6 +255,9 @@ impl Cartridge {
             Hardware::Populous { ram } if POPULOUS_RAM_BANKS.contains(&bank) => {
                 return ram[usize::from(bank - 0x40) * BANK_SIZE + usize::from(offset & 0x1FFF)];
             }
+            Hardware::SuperSystemCard { ram, .. } if SUPER_RAM_BANKS.contains(&bank) => {
+                return ram[usize::from(bank - 0x68) * BANK_SIZE + usize::from(offset & 0x1FFF)];
+            }
             _ => self.bank_map[usize::from(bank)],
         };
         // A partial final bank reads as open bus.
@@ -264,6 +280,9 @@ impl Cartridge {
             }
             Hardware::Populous { ram } if POPULOUS_RAM_BANKS.contains(&bank) => {
                 ram[usize::from(bank - 0x40) * BANK_SIZE + usize::from(offset & 0x1FFF)] = value;
+            }
+            Hardware::SuperSystemCard { ram, .. } if SUPER_RAM_BANKS.contains(&bank) => {
+                ram[usize::from(bank - 0x68) * BANK_SIZE + usize::from(offset & 0x1FFF)] = value;
             }
             _ => {}
         }

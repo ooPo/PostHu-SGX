@@ -42,6 +42,9 @@ pub struct Joypad {
     selected: usize,
     sel: bool,
     clr: bool,
+    /// A CD-ROM unit is attached (bit 7 reads low).
+    #[serde(default)]
+    cd_attached: bool,
 }
 
 impl Joypad {
@@ -57,7 +60,12 @@ impl Joypad {
             selected: 0,
             sel: false,
             clr: false,
+            cd_attached: false,
         }
+    }
+
+    pub fn set_cd_attached(&mut self, attached: bool) {
+        self.cd_attached = attached;
     }
 
     pub fn multitap(&self) -> bool {
@@ -91,7 +99,8 @@ impl Joypad {
         } else {
             0
         };
-        NO_CD | region | UNUSED | nibble
+        let cd = if self.cd_attached { 0 } else { NO_CD };
+        cd | region | UNUSED | nibble
     }
 
     pub fn write(&mut self, value: u8) {
