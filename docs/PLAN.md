@@ -14,7 +14,7 @@
 
 ## Milestones
 
-0. **Scaffold** ✅ Cargo workspace, MIT license, card loader (copier-header
+0. **Scaffold** ✅ Cargo workspace, license (now BSD 3-Clause), card loader (copier-header
    strip, `.sgx` detection), SDL3 window with test pattern, `posthu-tool`.
 1. **HuC6280 CPU** ✅ All opcodes, MPR banking, timer, IRQ controller,
    speed switch, block transfers, `T` flag, `ST0/1/2`. Disassembler and trace

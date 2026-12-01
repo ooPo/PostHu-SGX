@@ -61,7 +61,7 @@ authors. The programs themselves are not part of this repository.</sub>
 - **Tools:** headless runner, instruction tracer with beam position,
   disassembler, VRAM, palette and sprite dumps, audio recorder, save-state
   verifier, and the compatibility sweep with contact sheets.
-- **Clean-room and MIT licensed:** written from documentation, not from
+- **Clean-room and BSD licensed:** written from documentation, not from
   other emulators' source.
 
 Not yet supported: the Arcade Card (Arcade CD-ROM² games) and `.chd` images.
@@ -188,4 +188,4 @@ Without the vectors, the CPU vector test is skipped (it prints a note).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+BSD 3-Clause. See [LICENSE](LICENSE).
