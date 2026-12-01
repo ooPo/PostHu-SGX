@@ -356,7 +356,7 @@ impl Disc {
 
 /// Converts a number (0-99) to binary-coded decimal.
 pub fn bcd(n: u32) -> u8 {
-    ((n / 10 % 10) << 4 | n % 10) as u8
+    (((n / 10 % 10) << 4) | (n % 10)) as u8
 }
 
 pub fn from_bcd(b: u8) -> u32 {
