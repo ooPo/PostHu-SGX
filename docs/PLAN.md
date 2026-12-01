@@ -1,0 +1,37 @@
+# Plan
+
+## Ground rules
+
+- **Clean-room.** Implement from hardware documentation. Other emulators may be
+  run to compare behaviour, but their source is never copied or translated.
+- **No copyrighted data in git.** No ROMs, BIOS, CD images or screenshots of
+  commercial games. Tests that need real games read them from `$SGX_ROM_DIR`
+  and skip when it is unset. Golden data is stored as hashes.
+- **External test suites** are downloaded into `tests/external/` (git-ignored),
+  never vendored.
+- **One bus owns all chips.** The CPU borrows the `Bus` mutably per access; no
+  shared references between components.
+
+## Milestones
+
+0. **Scaffold** ✅ Cargo workspace, MIT license, card loader (copier-header
+   strip, `.sgx` detection), SDL3 window with test pattern, `sgxtool`.
+1. **HuC6280 CPU.** All opcodes, MPR banking, timer, IRQ controller,
+   speed switch, block transfers, `T` flag, `ST0/1/2`. Disassembler and trace
+   log. Validate against the 65C02 single-step tests plus our own tests for the
+   HuC6280-only instructions.
+2. **Video (PC Engine).** One HuC6270 VDC + HuC6260 VCE, scanline renderer,
+   vblank/RCR interrupts, VRAM–VRAM and SATB DMA. Targets: 240p Test Suite,
+   Color test, simple games boot.
+3. **Timing and input.** Cycle-counted CPU, VDC timing per scanline, joypad
+   and multitap. Target: PadTest.
+4. **Audio.** PSG (6 wavetable channels, noise, LFO), resampling to SDL3
+   audio; audio drives frame pacing. HES rips as audio tests.
+5. **SuperGrafx.** Second VDC, HuC6202 VPC priority/windows, 32 KiB RAM.
+   Targets: the 7 retail SuperGrafx titles.
+6. **Compatibility sweep.** `sgxtool` boots every image for N frames, flags
+   crashes and hangs, writes a report to `reports/` (git-ignored).
+7. **Polish.** Save states, battery RAM, scaling/filters, config, debugger
+   views (memory, VRAM, sprites, palette).
+8. **CD-ROM².** CD drive + ADPCM + CD-DA, System Card 1.0–3.0 (user-supplied
+   BIOS), then Arcade Card.

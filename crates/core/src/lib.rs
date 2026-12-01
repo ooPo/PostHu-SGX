@@ -1,0 +1,14 @@
+//! PC Engine / SuperGrafx emulation core.
+//!
+//! This crate has no platform dependencies: it takes a card image and produces
+//! video frames (and, later, audio samples). Frontends and tools sit on top.
+//!
+//! Written from public hardware documentation only; see `docs/REFERENCES.md`.
+
+pub mod cart;
+pub mod frame;
+pub mod system;
+
+pub use cart::{Cartridge, Model};
+pub use frame::Frame;
+pub use system::System;

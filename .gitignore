@@ -1,0 +1,43 @@
+# macOS
+.DS_Store
+
+# --- Copyrighted material: never commit ---
+# Local ROM / BIOS collection
+/roms/
+# HuCard / SuperGrafx images, HES rips, CD images, anywhere in the tree
+*.pce
+*.PCE
+*.sgx
+*.SGX
+*.hes
+*.HES
+*.cue
+*.bin
+*.iso
+*.img
+*.ccd
+*.sub
+*.chd
+*.zip
+*.7z
+# Third-party test suites fetched at test time (licensing varies)
+/tests/external/
+
+# --- Build output ---
+/target/
+/build*/
+/out/
+/.cache/
+compile_commands.json
+
+# --- Emulator runtime output ---
+*.sav
+*.state
+/saves/
+/screenshots/
+/reports/
+
+# --- Editors ---
+.vscode/
+.idea/
+*.swp

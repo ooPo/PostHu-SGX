@@ -1,0 +1,15 @@
+[package]
+name = "sgx-frontend"
+description = "SDL3 desktop frontend for the SuperGrafx emulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "supergrafx"
+path = "src/main.rs"
+
+[dependencies]
+sgx-core.workspace = true
+sdl3 = "0.23"
