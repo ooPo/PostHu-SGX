@@ -263,6 +263,11 @@ impl Psg {
                         if ch.dda_mode() {
                             ch.dda = sample;
                         } else {
+                            // Stored even while the channel plays: the PSG
+                            // manual describes writing with the channel off,
+                            // but ignoring writes made while it is on cuts
+                            // an instrument from Fire Pro Wrestling's intro
+                            // (docs/NOTES.md).
                             ch.wave[ch.write_pos] = sample;
                             ch.write_pos = (ch.write_pos + 1) & 31;
                         }
@@ -300,8 +305,12 @@ impl Psg {
         ch.gain_right = gr;
     }
 
+    /// The PSG manual: the LFO works only while channels 1 and 2 are both on.
     fn lfo_active(&self) -> bool {
-        self.lfo_control & 0x80 == 0 && self.lfo_control & 3 != 0
+        self.lfo_control & 0x80 == 0
+            && self.lfo_control & 3 != 0
+            && self.channels[0].on()
+            && self.channels[1].on()
     }
 
     /// Advances the PSG by `master` master clock cycles.
@@ -342,16 +351,15 @@ impl Psg {
                 ch.advance(clocks, period, i >= 4);
             }
         }
-        // Channel 2 is silent while it drives the LFO.
-        if self.lfo_active() {
-            self.channels[1].sum = 0;
-        }
     }
 
     /// LFO: channel 2 steps at its period × the LFO frequency, and its
-    /// current waveform value shifts channel 1's period.
+    /// current waveform value (centred: $10-$1F add 0 to 15, $00-$0F
+    /// subtract 16 to 1), shifted left 0, 2 or 4 bits for LFO control 1-3,
+    /// is added to channel 1's period (PSG manual 2.1.10). Channel 2 still
+    /// sounds at its own volume, at the LFO rate.
     fn run_with_lfo(&mut self, mut clocks: u32) {
-        let shift = [0, 0, 4, 8][usize::from(self.lfo_control & 3)];
+        let shift = [0, 0, 2, 4][usize::from(self.lfo_control & 3)];
         let lfo_mul = match self.lfo_frequency {
             0 => 0x100,
             f => u32::from(f),
@@ -545,7 +553,19 @@ mod tests {
     }
 
     #[test]
-    fn lfo_modulates_channel_one_and_mutes_channel_two() {
+    fn lfo_needs_channels_one_and_two_on() {
+        let mut psg = psg_with_square(0, 0x100);
+        psg.write(9, 0x01);
+        assert!(!psg.lfo_active(), "channel 2 off");
+        psg.write(0, 1);
+        psg.write(4, 0x80);
+        assert!(psg.lfo_active());
+        psg.write(9, 0x81);
+        assert!(!psg.lfo_active(), "reset bit holds it");
+    }
+
+    #[test]
+    fn lfo_modulates_channel_one() {
         let mut steady = psg_with_square(0, 0x100);
         let steady_out = left(&run_seconds(&mut steady, 1.0));
 
