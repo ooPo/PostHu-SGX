@@ -13,3 +13,8 @@ path = "src/main.rs"
 [dependencies]
 posthu-core.workspace = true
 sdl3 = "0.23"
+
+[features]
+# Builds SDL3 from source and links it in, for systems without an SDL3
+# package (needs CMake and a C compiler). Used by CI on Linux and Windows.
+bundled-sdl = ["sdl3/build-from-source-static"]
