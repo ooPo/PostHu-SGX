@@ -102,6 +102,15 @@ pub struct Vdc {
     first_display_line: bool,
     /// The display just ended; vblank is raised at this line's display point.
     vblank_starting: bool,
+    /// Burst mode: background and sprites were both off when the frame
+    /// began, so the VDC shows no picture this frame and leaves VRAM to the
+    /// CPU and DMA.
+    #[serde(default)]
+    burst: bool,
+    /// A VRAM-to-VRAM DMA was started during the active display and waits
+    /// for the vertical blank.
+    #[serde(default)]
+    vram_dma_pending: bool,
 
     // Scratch buffers for one line.
     #[serde(skip)]
@@ -177,6 +186,8 @@ impl Vdc {
             in_display: false,
             first_display_line: false,
             vblank_starting: false,
+            burst: false,
+            vram_dma_pending: false,
             sprite_line: Vec::new(),
             bg_line: Vec::new(),
             layer_line: Vec::new(),
@@ -321,14 +332,23 @@ impl Vdc {
             MARR => self.read_buffer = self.vram_read(new),
             // Rewriting the vertical scroll restarts the background row count.
             BYR => self.bg_y = new,
-            LENR if high => self.vram_dma(),
+            LENR if high => {
+                if self.in_display && !self.burst {
+                    self.vram_dma_pending = true;
+                } else {
+                    self.vram_dma();
+                }
+            }
             SATB => self.satb_pending = true,
             _ => {}
         }
     }
 
-    /// VRAM-to-VRAM DMA, triggered by writing the high byte of LENR.
-    /// Runs instantly; real hardware takes some time during blanking.
+    /// VRAM-to-VRAM DMA, triggered by writing the high byte of LENR. The
+    /// HuC6270 manual allows it only in the vertical blank or burst mode, so
+    /// one started during the active display waits for the blank. It then
+    /// runs instantly: the manual says a transfer still running when the
+    /// display starts is cancelled, but gives no transfer rate.
     fn vram_dma(&mut self) {
         let dcr = self.regs[DCR];
         let step = |dec: bool| if dec { 0xFFFFu16 } else { 1 };
@@ -360,6 +380,7 @@ impl Vdc {
     /// Latches the vertical display window at the start of a frame (line 0 is
     /// the start of vertical sync).
     pub fn begin_frame(&mut self) {
+        self.burst = self.regs[CR] & (CR_BACKGROUND | CR_SPRITES) == 0;
         let vsw = u32::from(self.regs[VPR] & 0x1F);
         let vds = u32::from(self.regs[VPR] >> 8);
         let vdw = u32::from(self.regs[VDW] & 0x1FF);
@@ -406,6 +427,9 @@ impl Vdc {
     pub fn end_hblank(&mut self) {
         if std::mem::take(&mut self.vblank_starting) {
             self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
+            if std::mem::take(&mut self.vram_dma_pending) {
+                self.vram_dma();
+            }
             if self.satb_pending || self.regs[DCR] & DCR_SATB_AUTO != 0 {
                 self.satb_pending = false;
                 self.satb_dma();
@@ -467,6 +491,9 @@ impl Vdc {
         let width = self.display_width();
         out.clear();
         out.resize(width, Layers::default());
+        if self.burst {
+            return;
+        }
 
         if self.regs[CR] & CR_BACKGROUND != 0 {
             let mut bg_line = self.bg_line_scratch(width);
@@ -501,7 +528,12 @@ impl Vdc {
         let mut layers = std::mem::take(&mut self.layer_line);
         self.render_layers(&mut layers);
         out.clear();
-        out.extend(layers.iter().map(Layers::resolve));
+        if self.burst {
+            // The VDC outputs colour 0 marked as a sprite pixel.
+            out.resize(layers.len(), 0x100);
+        } else {
+            out.extend(layers.iter().map(Layers::resolve));
+        }
         self.layer_line = layers;
     }
 
@@ -542,10 +574,42 @@ impl Vdc {
         // Flags are only set while their interrupt is enabled, so without
         // either interrupt there is nothing to raise early.
         let irqs = CR_OVERFLOW_IRQ | CR_COLLISION_IRQ;
-        if self.in_display && self.regs[CR] & CR_SPRITES != 0 && self.regs[CR] & irqs != 0 {
+        if self.in_display
+            && !self.burst
+            && self.regs[CR] & CR_SPRITES != 0
+            && self.regs[CR] & irqs != 0
+        {
             self.render_sprites(self.display_width(), true);
             self.sprite_flags_done = true;
         }
+    }
+
+    /// How many sprite table entries the VDC can search for a line, and how
+    /// many 16-pixel sprite cells it can fetch, from the HuC6270 manual's
+    /// table (restrictions on sprite display). The search runs two entries
+    /// per 8-dot character of the display, so all 64 only when the display
+    /// is at least 32 characters wide; the fetch happens in the horizontal
+    /// blank, whose length in characters is HDE + HSW + HDS + 3, and depends
+    /// on the sprite access width (MWR bits 2-3). Both are capped at 16 cells
+    /// as before.
+    fn sprite_limits(&self) -> (usize, u32) {
+        let hsw = u32::from(self.regs[HSR] & 0x1F);
+        let hds = u32::from((self.regs[HSR] >> 8) & 0x7F);
+        let hde = u32::from((self.regs[HDR] >> 8) & 0x7F);
+        let blank = (hde + hsw + hds + 3).saturating_sub(2);
+        let width = u32::from(self.regs[HDR] & 0x7F) + 1;
+        let wide_access = self.regs[MWR] & 0x08 != 0;
+        let search = match width {
+            32.. => 64,
+            _ if wide_access => 2 * width,
+            _ => 2 * width + 1,
+        };
+        let fetch = match (self.regs[MWR] >> 2) & 3 {
+            0 | 1 => 2 * blank,
+            2 => blank,
+            _ => blank / 2,
+        };
+        (search as usize, fetch.min(SPRITE_CELLS_PER_LINE))
     }
 
     /// Draws the line's sprites into `sprite_line`, raising the overflow and
@@ -554,8 +618,12 @@ impl Vdc {
         self.sprite_line.clear();
         self.sprite_line.resize(width, SpritePixel::default());
         let mut cells = 0;
+        let (search, fetch) = self.sprite_limits();
 
         for n in 0..64 {
+            if n >= search && !self.unlimited_sprites {
+                break;
+            }
             let entry: [u16; 4] = self.sat[n * 4..n * 4 + 4].try_into().unwrap();
             let attr = entry[3];
             let height: u16 = [16, 32, 64, 64][usize::from((attr >> 12) & 3)];
@@ -565,13 +633,19 @@ impl Vdc {
                 continue;
             }
             let cells_wide: u16 = if attr & 0x0100 != 0 { 2 } else { 1 };
+            let before = cells;
             cells += u32::from(cells_wide);
-            if cells > SPRITE_CELLS_PER_LINE {
-                if raise && cells - u32::from(cells_wide) <= SPRITE_CELLS_PER_LINE {
+            let mut cells_drawn = cells_wide;
+            if cells > fetch {
+                if raise && before <= fetch {
                     self.raise(status::OR, self.regs[CR] & CR_OVERFLOW_IRQ != 0);
                 }
                 if !self.unlimited_sprites {
-                    break;
+                    if before >= fetch {
+                        break;
+                    }
+                    // A 32-wide sprite with one cell left keeps its left half.
+                    cells_drawn = (fetch - before) as u16;
                 }
             }
 
@@ -592,7 +666,7 @@ impl Vdc {
             let in_front = attr & 0x0080 != 0;
             let left = i32::from(entry[1] & 0x3FF) - SPRITE_X_ORIGIN;
 
-            for cell in 0..cells_wide {
+            for cell in 0..cells_drawn {
                 let cell_x = if flip_x { cells_wide - 1 - cell } else { cell };
                 let addr = (pattern + cell_x + (row / 16) * 2) * 64 + row % 16;
                 let planes = [0, 16, 32, 48].map(|p| self.vram_read(addr + p));
@@ -648,10 +722,12 @@ mod tests {
         }
     }
 
-    /// A VDC with a 256-wide display, background and sprites on, first line ready.
+    /// A VDC with a 256-wide display and the usual horizontal blank,
+    /// background and sprites on, first line ready.
     fn display() -> Vdc {
         let mut vdc = Vdc::new();
-        set_reg(&mut vdc, HDR as u8, 0x001F);
+        set_reg(&mut vdc, HSR as u8, 0x0202);
+        set_reg(&mut vdc, HDR as u8, 0x041F);
         set_reg(&mut vdc, VPR as u8, 0x0F02);
         set_reg(&mut vdc, VDW as u8, 0x00EF);
         set_reg(&mut vdc, CR as u8, CR_BACKGROUND | CR_SPRITES);
@@ -921,6 +997,93 @@ mod tests {
         vdc.begin_display_period();
         vdc.render_line(&mut line);
         assert_eq!(vdc.status & status::OR, status::OR);
+    }
+
+    #[test]
+    fn sprite_limits_follow_the_horizontal_timing() {
+        let mut vdc = display();
+        assert_eq!(
+            vdc.sprite_limits(),
+            (64, 16),
+            "HDE 4 + HSW 2 + HDS 2 + 3 = 11"
+        );
+        set_reg(&mut vdc, HSR as u8, 0x0101);
+        set_reg(&mut vdc, HDR as u8, 0x021F);
+        assert_eq!(
+            vdc.sprite_limits(),
+            (64, 10),
+            "blank 2 + 1 + 1 + 3 = 7: 2 × 5"
+        );
+        set_reg(&mut vdc, MWR as u8, 0x08);
+        assert_eq!(vdc.sprite_limits(), (64, 5), "SM 2: 7 - 2");
+        set_reg(&mut vdc, MWR as u8, 0x0C);
+        assert_eq!(vdc.sprite_limits(), (64, 2), "SM 3: (7 - 2) / 2");
+        set_reg(&mut vdc, MWR as u8, 0x00);
+        set_reg(&mut vdc, HSR as u8, 0x0202);
+        set_reg(&mut vdc, HDR as u8, 0x041B);
+        assert_eq!(
+            vdc.sprite_limits(),
+            (57, 16),
+            "28 characters wide: 2 × 28 + 1"
+        );
+
+        // With 10 cells, a 32-wide sprite starting at the 10th shows only
+        // its left half and raises the overflow.
+        let mut vdc = display();
+        set_reg(&mut vdc, HSR as u8, 0x0101);
+        set_reg(&mut vdc, HDR as u8, 0x021F);
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 128]);
+        for n in 0..9 {
+            put_sprite(&mut vdc, n, 64, 32, 0x100, 0);
+        }
+        put_sprite(&mut vdc, 9, 64, 132, 0x100, 0x0100);
+        set_reg(&mut vdc, CR as u8, CR_SPRITES | CR_OVERFLOW_IRQ);
+        start_display(&mut vdc);
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_ne!(line[100], 0, "left half");
+        assert_eq!(line[116], 0, "right half dropped");
+        assert_eq!(vdc.status & status::OR, status::OR);
+    }
+
+    #[test]
+    fn burst_mode_when_the_frame_starts_blank() {
+        let mut vdc = display();
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 16]);
+        put_sprite(&mut vdc, 0, 64, 32, 0x100, 0);
+        set_reg(&mut vdc, CR as u8, 0);
+        vdc.begin_frame();
+        // Turning the layers on mid-frame shows nothing until the next frame.
+        set_reg(&mut vdc, CR as u8, CR_SPRITES);
+        for line in 0..=vdc.display_start {
+            step_line(&mut vdc, line);
+        }
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert!(line.iter().all(|&p| p == 0x100), "sprite colour 0");
+        start_display(&mut vdc);
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x101, "the sprite next frame");
+
+        // Turning them off mid-frame blanks to background colour 0.
+        set_reg(&mut vdc, CR as u8, 0);
+        vdc.render_line(&mut line);
+        assert!(line.iter().all(|&p| p == 0));
+    }
+
+    #[test]
+    fn vram_dma_waits_for_the_vertical_blank() {
+        let mut vdc = display();
+        write_vram(&mut vdc, 0x1000, &[7]);
+        start_display(&mut vdc);
+        set_reg(&mut vdc, SOUR as u8, 0x1000);
+        set_reg(&mut vdc, DESR as u8, 0x2000);
+        set_reg(&mut vdc, LENR as u8, 0);
+        assert_eq!(vdc.vram[0x2000], 0, "not during the display");
+        for line in vdc.display_start + 1..=vdc.display_end {
+            step_line(&mut vdc, line);
+        }
+        assert_eq!(vdc.vram[0x2000], 7, "at the vertical blank");
     }
 
     #[test]
