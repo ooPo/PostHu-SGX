@@ -112,7 +112,7 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 |---|---|---|
 | Base wrap | Base is 24 bits, addresses masked to 21 | Upper base bits may not be stored. |
 | Shift amounts | Low nibble, 8-15 meaning right by 16 − n | From memory of the docs; only Garou checked. |
-| Offset add modes | Register A always adds the offset to the base; control bits 5-6 also add it when the offset's low (1) or high (2) byte is written; 3 adds nothing on those writes | Register A and modes 1/2 as in AC_Regs_WIP (tomaitheous). That document tentatively has mode 3 add on both bytes, but Garou Densetsu Special sets mode 3, adds through register A and then clears the offset high byte first; with "both" the extra add breaks its graphics and the fight never loads. |
+| Offset add modes | Register A always adds the offset to the base; control bits 5-6 also add it when the offset's low (1) or high (2) byte is written; 3 adds nothing on those writes | Register A and modes 1/2 as in the AC_Regs_WIP notes (author not named in our copy). That document tentatively has mode 3 add on both bytes, but Garou Densetsu Special sets mode 3, adds through register A and then clears the offset high byte first; with "both" the extra add breaks its graphics and the fight never loads. |
 | Signed values | Control bit 3 sign-extends the offset and bit 2 the increment when either is added to the 24-bit base | From AC_Regs_WIP; the increment's sign was ignored before. |
 | `$1AEC-$1AED` | Read 0 | From AC_Regs_WIP. |
 
