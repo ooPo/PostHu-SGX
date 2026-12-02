@@ -352,6 +352,42 @@ const TEXT: u32 = 0xFFE6_E6EE;
 const VALUE: u32 = 0xFF96_C3FF;
 const HINT: u32 = 0xFF8C_8CA0;
 
+/// `text` shortened to at most `max` characters by replacing its middle
+/// with "..." (the end of a file name often tells files apart).
+pub fn fit(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
+    }
+    if max <= 3 {
+        return ".".repeat(max);
+    }
+    let keep = max - 3;
+    let tail = keep.div_ceil(2);
+    let head = keep - tail;
+    let mut out: String = chars[..head].iter().collect();
+    out.push_str("...");
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// A row's label and value, shortened to fit in `max` characters with a
+/// gap of `gap` between them. The value gets at least half the room.
+fn fit_row(label: &str, value: &str, max: usize, gap: usize) -> (String, String) {
+    let (l, v) = (label.chars().count(), value.chars().count());
+    if v == 0 {
+        return (fit(label, max), String::new());
+    }
+    if l + gap + v <= max {
+        return (label.to_string(), value.to_string());
+    }
+    let room = max.saturating_sub(gap);
+    let value_room = room.saturating_sub(l).max(room / 2).min(v);
+    let value = fit(value, value_room);
+    let label = fit(label, room - value.chars().count());
+    (label, value)
+}
+
 /// Where each item was drawn, for mouse clicks: (x, y, w, h) per row.
 pub type Hits = Vec<(i32, i32, i32, i32)>;
 
@@ -364,16 +400,24 @@ pub fn draw(surface: &mut Surface, font: &Font, menu: &Menu, items: &[Item]) -> 
         Some((true, i)) => format!("Press a button for {} (Esc cancels)", PAD_BUTTONS[i].1),
         None => "Enter: choose  Esc: back".to_string(),
     };
-    let gap = 3 * ADVANCE;
-    let rows_w = items
+    // The widest text that fits on the surface, in characters.
+    let frame = 2 * PAD + 3 * ADVANCE + 4;
+    let max_chars = ((surface.width - frame + 1) / ADVANCE).max(8) as usize;
+    let hint = fit(&hint, max_chars);
+    let rows: Vec<(String, String)> = items
         .iter()
-        .map(|i| text_width(&i.label) + gap + text_width(&i.value))
+        .map(|i| fit_row(&i.label, &i.value, max_chars, 3))
+        .collect();
+    let rows_w = rows
+        .iter()
+        .map(|(l, v)| text_width(l) + 3 * ADVANCE + text_width(v))
         .max()
         .unwrap_or(0);
     let inner_w = rows_w
         .max(text_width(title))
         .max(text_width(&hint))
-        .max(28 * ADVANCE);
+        .max(28 * ADVANCE)
+        .min(max_chars as i32 * ADVANCE);
     let w = inner_w + 2 * PAD + 3 * ADVANCE;
     let h = (items.len() as i32 + 4) * ROW + 2 * PAD;
     let x = ((surface.width - w) / 2).max(0);
@@ -387,15 +431,15 @@ pub fn draw(surface: &mut Surface, font: &Font, menu: &Menu, items: &[Item]) -> 
     let mut hits = Vec::new();
     let top = y + PAD + 2 * ROW;
     let selected = menu.selected().min(items.len().saturating_sub(1));
-    for (n, it) in items.iter().enumerate() {
+    for (n, (label, value)) in rows.iter().enumerate() {
         let ry = top + n as i32 * ROW;
         let row = (x + 2, ry - 2, w - 4, ROW);
         if n == selected {
             surface.fill(row.0, row.1, row.2, row.3, HILITE);
             surface.text(font, x + PAD, ry, ">", TITLE);
         }
-        surface.text(font, left, ry, &it.label, TEXT);
-        surface.text(font, right - text_width(&it.value), ry, &it.value, VALUE);
+        surface.text(font, left, ry, label, TEXT);
+        surface.text(font, right - text_width(value), ry, value, VALUE);
         hits.push(row);
     }
     let hint_y = top + (items.len() as i32 + 1) * ROW;
@@ -406,6 +450,8 @@ pub fn draw(surface: &mut Surface, font: &Font, menu: &Menu, items: &[Item]) -> 
 
 /// Draws a status message in the bottom-left corner.
 pub fn draw_message(surface: &mut Surface, font: &Font, text: &str) {
+    let max_chars = ((surface.width - 8 - 2 * PAD + 1) / ADVANCE).max(8) as usize;
+    let text = &fit(text, max_chars);
     let w = text_width(text) + 2 * PAD;
     let h = GLYPH_H + 2 * PAD - 2;
     let y = surface.height - h - 4;
@@ -483,6 +529,43 @@ mod tests {
         assert_eq!((page[4].label.as_str(), page[4].value.as_str()), ("I", "X"));
         assert_eq!(m.navigate(Nav::Accept, &page), None);
         assert_eq!(m.capture, Some((false, 4)));
+    }
+
+    #[test]
+    fn long_text_is_shortened_in_the_middle() {
+        assert_eq!(fit("short", 10), "short");
+        assert_eq!(
+            fit("[BIOS] Super CD-ROM System (Japan) (v3.0)", 20),
+            "[BIOS] S...n) (v3.0)"
+        );
+        assert_eq!(fit("abcdef", 3), "...");
+        let (l, v) = fit_row("System Card", &"x".repeat(80), 40, 3);
+        assert_eq!((l.as_str(), v.chars().count()), ("System Card", 26));
+        let (l, v) = fit_row(&"y".repeat(60), "on", 40, 3);
+        assert_eq!((l.chars().count(), v.as_str()), (35, "on"));
+    }
+
+    #[test]
+    fn long_system_card_names_stay_on_screen() {
+        let s = Settings {
+            system_card: Some(PathBuf::from(format!(
+                "/b/{}.pce",
+                "Very Long System Card Name ".repeat(6)
+            ))),
+            ..Settings::default()
+        };
+        let v = view(&s, true);
+        let mut m = Menu::new();
+        m.show();
+        m.stack.push((Page::System, 0));
+        for width in [320, 427, 200] {
+            let mut surface = Surface::new();
+            surface.reset(width, 240);
+            let hits = draw(&mut surface, &Font::new(), &m, &items(Page::System, &v));
+            for (x, _, w, _) in hits {
+                assert!(x >= 0 && x + w <= width, "row {x}+{w} within {width}");
+            }
+        }
     }
 
     #[test]
