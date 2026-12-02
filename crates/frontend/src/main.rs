@@ -385,7 +385,6 @@ impl DebugWindow {
                 debugger::WIDTH as u32,
                 debugger::HEIGHT as u32,
             )
-            .resizable()
             .high_pixel_density()
             .build()
             .map_err(|e| e.to_string())?;
