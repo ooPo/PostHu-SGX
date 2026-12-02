@@ -136,8 +136,20 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 - 6-button pad (setting `six_button`, `POSTHU_SIX_BUTTON=1`): each rising
   edge of CLR toggles between the normal state and one where the directions
   read low and the buttons read III-VI. Chris Covell's PadTest identifies it
-  as an Avenue Pad 6 and shows all six buttons. Off by default, since
-  2-button games can misread the extra state.
+  as an Avenue Pad 6 and shows all six buttons, and Street Fighter II'
+  uses III-VI in a fight (with the nibbles swapped it hangs on its title
+  screen, so the mapping is settled). 2-button games misread the extra
+  state: one that reads the pad once a frame sees held buttons only every
+  other frame. So the default, `auto` (`POSTHU_SIX_BUTTON=auto` in the
+  tools), attaches the pad only for games on a list of titles that
+  support it (`joypad::six_button_game`). Telling them apart by how they
+  read the pad was tried on the whole card collection and failed: Street
+  Fighter II', Strip Fighter II and HuC-built games all read twice a
+  frame, back to back, but the HuC games break with the pad (they use one
+  of the two reads), Falcon double-reads every frame to filter glitches,
+  and Garou Densetsu Special's two reads are as close together as other
+  games' glitch filters. With `auto`, only the Street Fighter II' and Strip
+  Fighter II images behave differently from a 2-button pad.
 
 ## Cards
 

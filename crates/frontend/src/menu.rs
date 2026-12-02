@@ -4,7 +4,9 @@
 //! the values shown are always live. Choosing an item yields an
 //! [`Action`] for the main loop; moving between pages is handled here.
 
-use crate::config::{Aspect, ColourSetting, Filter, PAD_BUTTONS, RegionSetting, Scale, Settings};
+use crate::config::{
+    Aspect, ColourSetting, Filter, PAD_BUTTONS, RegionSetting, Scale, Settings, SixButtonSetting,
+};
 use crate::font::{ADVANCE, Font, GLYPH_H, Surface, text_width};
 use std::path::PathBuf;
 
@@ -210,7 +212,11 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
         Page::Controls => vec![
             item(
                 "6-button pad",
-                on_off(s.six_button),
+                match s.six_button {
+                    SixButtonSetting::Auto => "auto",
+                    SixButtonSetting::On => "on",
+                    SixButtonSetting::Off => "off",
+                },
                 Action::Toggle(Opt::SixButton),
             ),
             item(

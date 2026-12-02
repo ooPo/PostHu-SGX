@@ -28,6 +28,7 @@ mod menu;
 
 use config::{
     Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings,
+    SixButtonSetting,
 };
 use debugger::Debugger;
 use font::{Font, Surface};
@@ -166,7 +167,8 @@ impl Session {
             System::new(cart)
         };
         system.set_multitap(settings.multitap);
-        system.set_six_button(settings.six_button);
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        system.set_six_button(settings.six_button_for(&file_name));
         if system.bus().cd.is_some() && settings.arcade_card {
             system.attach_arcade_card();
         }
@@ -575,6 +577,11 @@ impl App {
                 config::add_recent(&self.data_dir, &mut self.recent, path);
                 s.system.set_colours(self.colours.clone());
                 s.system.set_unlimited_sprites(!self.settings.sprite_limit);
+                if self.settings.six_button == SixButtonSetting::Auto
+                    && s.system.bus().joypad.six_button()
+                {
+                    self.say("6-button pad (this game supports it)");
+                }
                 *session = Some(s);
                 self.paused = false;
                 self.menu.close();
@@ -733,9 +740,14 @@ impl App {
                 String::new()
             }
             Opt::SixButton => {
-                s.six_button = !s.six_button;
-                if let Some(sys) = system {
-                    sys.set_six_button(s.six_button);
+                s.six_button = match s.six_button {
+                    SixButtonSetting::Auto => SixButtonSetting::On,
+                    SixButtonSetting::On => SixButtonSetting::Off,
+                    SixButtonSetting::Off => SixButtonSetting::Auto,
+                };
+                if let Some(session) = session.as_mut() {
+                    let six = s.six_button_for(&session.name);
+                    session.system.set_six_button(six);
                 }
                 String::new()
             }

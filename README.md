@@ -55,7 +55,8 @@ colours, shown with credit to their authors. The programs themselves are not par
   and save states in ten slots per game.
 - **Playing:** an in-window menu (keyboard, gamepad or mouse) with file
   picker, recent games and save-state slots; remappable keyboard and
-  gamepad, 2- or 6-button pads, optional five-player multitap, pause,
+  gamepad, 2- or 6-button pads (6-button automatically for the games that
+  support it), optional five-player multitap, pause,
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
   (scanlines, RGB mask and glow) filtering, the console's composite colours
@@ -188,7 +189,7 @@ before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, colours (composite / rgb / file,
   with `palette_file`), sprite limit, region (auto / japan / usa),
-  multitap, 6-button pads, backup RAM, Arcade Card, rewind, the controls, and
+  multitap, 6-button pads (auto / on / off), backup RAM, Arcade Card, rewind, the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System
   Card (3.0) to play Super CD-ROM² games too. Written with commented

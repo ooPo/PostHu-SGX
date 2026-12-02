@@ -12,7 +12,10 @@
 //! A 6-button pad (Avenue Pad 6) switches between two states on each rising
 //! edge of CLR: the normal one, and one where the direction nibble reads all
 //! low (which is how games detect the pad) and the button nibble carries
-//! III, IV, V and VI.
+//! III, IV, V and VI. A game that doesn't know the pad sees its buttons
+//! only on every other read (the real pad has a 2/6 switch for this), so
+//! front ends should attach one only for games that support it: see
+//! [`six_button_game`].
 
 use crate::cart::Region;
 
@@ -31,6 +34,49 @@ pub mod buttons {
     pub const IV: u16 = 0x200;
     pub const V: u16 = 0x400;
     pub const VI: u16 = 0x800;
+}
+
+/// Games that support the 6-button pad (Avenue Pad 6), as the words of
+/// their titles (see [`six_button_game`]).
+///
+/// No rule based on how a game reads the pad picks these out reliably:
+/// they read it twice a frame, but so do games that break with the pad
+/// attached (HuC-built games use only one of the two reads; Falcon re-reads
+/// to filter glitches), and the gaps between the reads overlap too.
+const SIX_BUTTON_GAMES: &[&str] = &[
+    "street fighter ii champion edition",
+    "strip fighter ii",
+    "advanced v g",
+    "battlefield 94 in tokyo dome",
+    "flash hiders",
+    "garou densetsu 2",
+    "garou densetsu special",
+    "kakutou haou densetsu algunos",
+    "martial champion",
+    "ryuuko no ken",
+    "world heroes 2",
+];
+
+/// Whether the game named `title` (a file name will do) supports the
+/// 6-button pad. Case and punctuation are ignored.
+pub fn six_button_game(title: &str) -> bool {
+    let words: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let words = format!(
+        " {} ",
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    SIX_BUTTON_GAMES
+        .iter()
+        .any(|game| words.contains(&format!(" {game} ")))
 }
 
 /// Pads a multitap accepts.
@@ -94,7 +140,6 @@ impl Joypad {
         self.selected = 0;
     }
 
-    /// Sets the pressed buttons of pad `index` (0-4); see [`buttons`].
     /// Makes the pads 6-button pads (or 2-button ones again).
     pub fn set_six_button(&mut self, enabled: bool) {
         self.six_button = enabled;
@@ -105,6 +150,7 @@ impl Joypad {
         self.six_button
     }
 
+    /// Sets the pressed buttons of pad `index` (0-4); see [`buttons`].
     pub fn set_pad(&mut self, index: usize, pressed: u16) {
         self.pads[index] = pressed;
     }
@@ -233,5 +279,28 @@ mod tests {
             read_all(&mut pad, 1)[0],
             !(buttons::I | buttons::LEFT) as u8
         );
+    }
+
+    #[test]
+    fn six_button_games_are_known_by_title() {
+        for name in [
+            "Street Fighter II' - Champion Edition (Japan).pce",
+            "Street Fighter II - Champion Edition (J) T+Eng.pce",
+            "002 Street Fighter II' - Champion Edition (Japan).pce",
+            "Strip Fighter II (Japan) (Unl).pce",
+            "Garou Densetsu Special (Japan) (FABT).chd",
+            "Advanced V.G. (Japan).cue",
+            "Battlefield '94 in Tokyo Dome (Japan).chd",
+        ] {
+            assert!(six_button_game(name), "{name}");
+        }
+        for name in [
+            "Street Fighter II (some other version).pce",
+            "Garou Densetsu (Japan).cue",
+            "Fantasy Zone (USA).pce",
+            "Reflectron (World) (Aftermarket) (Unl).pce",
+        ] {
+            assert!(!six_button_game(name), "{name}");
+        }
     }
 }

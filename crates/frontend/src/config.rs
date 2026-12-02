@@ -103,9 +103,10 @@ multitap = false
 # Backup RAM (Tennokoe / CD-ROM / Duo), saved per game.
 backup_ram = true
 
-# 6-button pads (Avenue Pad 6) for games that support them, such as Street
-# Fighter II'. Leave off for other games: they can misread the extra buttons.
-six_button = false
+# 6-button pads (Avenue Pad 6): auto (only for the games that support them,
+# such as Street Fighter II'), on or off. Other games misread the extra
+# buttons, so held buttons flicker on and off.
+six_button = auto
 
 # Arcade Card for CD games (needed by Arcade CD-ROM² games).
 arcade_card = true
@@ -181,6 +182,14 @@ pub enum ColourSetting {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SixButtonSetting {
+    /// For the games that support it (see `posthu_core::joypad::six_button_game`).
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegionSetting {
     Auto,
     Japan,
@@ -198,7 +207,7 @@ pub struct Settings {
     pub region: RegionSetting,
     pub multitap: bool,
     pub backup_ram: bool,
-    pub six_button: bool,
+    pub six_button: SixButtonSetting,
     pub arcade_card: bool,
     pub rewind: bool,
     pub system_card: Option<PathBuf>,
@@ -221,7 +230,7 @@ impl Default for Settings {
             region: RegionSetting::Auto,
             multitap: false,
             backup_ram: true,
-            six_button: false,
+            six_button: SixButtonSetting::Auto,
             arcade_card: true,
             rewind: true,
             system_card: None,
@@ -248,6 +257,15 @@ impl Settings {
             self.system_card.as_ref()
         };
         card.map(|p| resolve(p, data_dir))
+    }
+
+    /// Whether the game called `name` gets 6-button pads.
+    pub fn six_button_for(&self, name: &str) -> bool {
+        match self.six_button {
+            SixButtonSetting::Auto => posthu_core::joypad::six_button_game(name),
+            SixButtonSetting::On => true,
+            SixButtonSetting::Off => false,
+        }
     }
 
     /// `palette_file`, resolved against the data directory.
@@ -326,7 +344,13 @@ impl Settings {
                 "sprite_limit" => bool_value.map(|b| s.sprite_limit = b),
                 "multitap" => bool_value.map(|b| s.multitap = b),
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
-                "six_button" => bool_value.map(|b| s.six_button = b),
+                "six_button" => match (v, bool_value) {
+                    ("auto", _) => Some(SixButtonSetting::Auto),
+                    (_, Some(true)) => Some(SixButtonSetting::On),
+                    (_, Some(false)) => Some(SixButtonSetting::Off),
+                    _ => None,
+                }
+                .map(|x| s.six_button = x),
                 "arcade_card" => bool_value.map(|b| s.arcade_card = b),
                 "rewind" => bool_value.map(|b| s.rewind = b),
                 "system_card" => {
@@ -405,7 +429,15 @@ impl Settings {
             ),
             ("multitap".into(), on(self.multitap)),
             ("backup_ram".into(), on(self.backup_ram)),
-            ("six_button".into(), on(self.six_button)),
+            (
+                "six_button".into(),
+                match self.six_button {
+                    SixButtonSetting::Auto => "auto",
+                    SixButtonSetting::On => "true",
+                    SixButtonSetting::Off => "false",
+                }
+                .into(),
+            ),
             ("arcade_card".into(), on(self.arcade_card)),
             ("rewind".into(), on(self.rewind)),
         ];

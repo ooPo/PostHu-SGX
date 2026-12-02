@@ -67,15 +67,16 @@ fn load_system(path: &Path) -> Result<System, String> {
     } else {
         System::new(Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
     };
-    Ok(configure(system))
+    Ok(configure(system, path))
 }
 
 /// Applies options from the environment: `POSTHU_MULTITAP=1` attaches the
-/// multitap, `POSTHU_SIX_BUTTON=1` makes the pads 6-button pads; CD games
+/// multitap, `POSTHU_SIX_BUTTON=1` makes the pads 6-button pads (`auto`: for games
+/// that support them); CD games
 /// get an Arcade Card unless `POSTHU_ARCADE=0`. `POSTHU_COLOURS` picks the
 /// colours of images written: `rgb` (the default), `composite`, or a `.pal`
 /// file.
-fn configure(mut system: System) -> System {
+fn configure(mut system: System, path: &Path) -> System {
     match std::env::var("POSTHU_COLOURS").as_deref() {
         Err(_) | Ok("rgb") => {}
         Ok("composite") => system.set_colours(Arc::new(Colours::composite())),
@@ -87,8 +88,12 @@ fn configure(mut system: System) -> System {
             Err(e) => eprintln!("POSTHU_COLOURS: {file}: {e}; using rgb"),
         },
     }
-    if std::env::var("POSTHU_SIX_BUTTON").is_ok_and(|v| v == "1") {
-        system.set_six_button(true);
+    match std::env::var("POSTHU_SIX_BUTTON").as_deref() {
+        Ok("1" | "on") => system.set_six_button(true),
+        Ok("auto") => system.set_six_button(posthu_core::joypad::six_button_game(
+            &path.file_name().unwrap_or_default().to_string_lossy(),
+        )),
+        _ => {}
     }
     if system.bus().cd.is_some() && std::env::var("POSTHU_ARCADE").map_or(true, |v| v != "0") {
         system.attach_arcade_card();
