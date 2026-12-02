@@ -430,6 +430,13 @@ impl Vdc {
         (hde + 1 + hsw + 1 + hds + 1) * 8
     }
 
+    /// The display start delay (HDS) in dots: 8-dot units plus one.
+    /// On the PC Engine the VCE generates sync, so the picture's horizontal
+    /// place is set by this alone; the sync width (HSW) does not move it.
+    pub fn display_start_dots(&self) -> u32 {
+        (u32::from((self.regs[HSR] >> 8) & 0x7F) + 1) * 8
+    }
+
     /// Width of the active display in pixels.
     pub fn display_width(&self) -> usize {
         (usize::from(self.regs[HDR] & 0x7F) + 1) * 8
@@ -655,6 +662,10 @@ mod tests {
         set_reg(&mut vdc, HSR as u8, 0x0202);
         set_reg(&mut vdc, HDR as u8, 0x041F);
         assert_eq!(vdc.hblank_dots(), (5 + 3 + 3) * 8);
+        // Only HDS places the picture; HSW does not move it.
+        assert_eq!(vdc.display_start_dots(), 3 * 8);
+        set_reg(&mut vdc, HSR as u8, 0x0210);
+        assert_eq!(vdc.display_start_dots(), 3 * 8);
     }
 
     #[test]

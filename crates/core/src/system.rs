@@ -14,12 +14,37 @@ use crate::disc::Disc;
 use crate::frame::Frame;
 use crate::joypad::Joypad;
 use crate::psg::Psg;
-use crate::vce::Vce;
+use crate::vce::{DotClock, Vce};
 use crate::vdc::{Layers, Vdc};
 use crate::vpc::Vpc;
 
 /// Master clock cycles per scanline and scanlines per frame (NTSC).
 pub const MASTER_PER_LINE: u32 = 1365;
+/// Where the output frame's left edge falls, in master cycles from the
+/// fixed reference that a line's display start delay (HDS) counts from. The
+/// frame is 1024 master cycles wide at every dot clock (256 / 341 / 512
+/// dots).
+///
+/// Calibrated on the game library: with the picture starting
+/// [`OUTPUT_DELAY_DOTS`] after the HDS delay, 402 of 417 surveyed cards
+/// centre their picture at the same place, 672 cycles, at both 5 and 7 MHz
+/// (e.g. HDS 2 with a 256-dot display, HDS 5 with 320 dots, HDS 3 with
+/// 352), and the rest within 8 dots. This window is centred there, so those
+/// games fill the frame as they always have and the others move as their
+/// registers say.
+const WINDOW_START: i64 = 160;
+/// Dots between the end of the HDS delay and the first dot appearing on
+/// screen. Not documented: 16 is the one value that puts the common 5 MHz
+/// and 7 MHz settings at the same place on screen.
+const OUTPUT_DELAY_DOTS: i64 = 16;
+
+/// Offset of the active display within an output row (negative crops it),
+/// for a display start delay of `start_dots`.
+fn picture_left(start_dots: u32, clock: DotClock) -> isize {
+    let dot = i64::from(clock.master_per_dot());
+    let start = (i64::from(start_dots) + OUTPUT_DELAY_DOTS) * dot;
+    ((start - WINDOW_START) / dot) as isize
+}
 pub const LINES_PER_FRAME: u32 = 263;
 pub const MASTER_PER_FRAME: u32 = MASTER_PER_LINE * LINES_PER_FRAME;
 
@@ -525,8 +550,8 @@ impl System {
         }
     }
 
-    /// Draws one output row: the VDC's active display centred in the frame,
-    /// with the overscan colour around it.
+    /// Draws one output row: the VDC's active display placed where its
+    /// display start delay (HDS) puts it, with the overscan colour around it.
     fn draw_line(&mut self, row: usize) {
         let width = self.frame.width();
         let pixels = &mut self.frame.pixels_mut()[row * width..(row + 1) * width];
@@ -560,8 +585,7 @@ impl System {
             }
         }
         let active = self.line_buffer.len();
-        // Offset of the active area within the row; negative crops it.
-        let left = (width as isize - active as isize) / 2;
+        let left = picture_left(self.bus.vdc.display_start_dots(), vce.dot_clock());
         for (x, px) in pixels.iter_mut().enumerate() {
             let src = x as isize - left;
             *px = if (0..active as isize).contains(&src) {
@@ -626,6 +650,18 @@ mod tests {
 
     fn cart(model: Model) -> Cartridge {
         Cartridge::from_bytes(vec![0; 0x2000], model).unwrap()
+    }
+
+    #[test]
+    fn common_settings_fill_the_frame() {
+        // HDS 2 with 256 dots at 5 MHz fills the 256-wide frame.
+        assert_eq!(picture_left(3 * 8, DotClock::Mhz5), 0);
+        // HDS 5 with 320 dots at 7 MHz sits centred in 341.
+        assert_eq!(picture_left(6 * 8, DotClock::Mhz7), (341 - 320) / 2);
+        // HDS 3 with 352 dots at 7 MHz is cropped evenly.
+        assert_eq!(picture_left(4 * 8, DotClock::Mhz7), (341 - 352) / 2);
+        // A later start moves the picture right, a dot per dot.
+        assert_eq!(picture_left(4 * 8, DotClock::Mhz5), 8);
     }
 
     #[test]

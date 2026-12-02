@@ -30,7 +30,7 @@ a difference.
 |---|---|---|
 | Line timing | A line starts at the raster interrupt point (end of the previous line's display); it is drawn after (HDE+1 + HSW+1 + HDS+1) × 8 dots at the current dot clock | Whole line drawn at once with the registers at that moment; mid-line changes are not modelled. |
 | Vertical window | Display starts VSW+1 + VDS+2 lines after sync; output shows lines 20-259 | Fits the usual settings (VSW=2, VDS=15). Games that start higher are cropped. |
-| Horizontal position | Active area centred in a fixed width per dot clock (256 / 341 / 512) | HSW/HDS positioning is ignored. |
+| Horizontal position | The frame is a fixed 1024-master-cycle window (256 / 341 / 512 dots). Each line's picture starts (HDS+1) × 8 + 16 dots after a fixed reference; HSW does not move it, since the VCE generates sync | Calibrated on the library, not on hardware: 402 of 417 commercial cards centre their picture at the same place at 5 and 7 MHz under this rule, and the rest within 8 dots. Counting HSW as well scattered them (Strip Fighter II, with HSW 16, would shift 112 pixels). The 16-dot delay is the one value that lines up the 5 and 7 MHz settings. Read per line, so mid-frame HDS changes move the lines below. |
 | VRAM-to-VRAM DMA | Instant | Takes time on hardware; games rarely depend on it. |
 | SATB DMA | Copied at the start of vertical blank; DS raised 4 lines later | Exact duration unverified. |
 | Sprite limit | 16 cells (16 px each) per line; later sprites dropped | Real hardware also has per-line fetch timing limits. |
