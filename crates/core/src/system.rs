@@ -25,19 +25,26 @@ pub const MASTER_PER_LINE: u32 = 1365;
 
 /// Master cycles past the end of the horizontal blank (as the VDC registers
 /// set it) at which a line's scroll, control and colour registers are
-/// sampled and the line drawn. A CPU write counts as before it if its
-/// instruction starts before it.
+/// sampled and the line drawn; in effect, how much earlier than that the
+/// raster interrupt arrives. A CPU write counts as before it if its
+/// instruction starts before it. Vertical blank is still signalled at the
+/// end of the blank ([`crate::vdc::Vdc::end_hblank`]).
 ///
-/// Calibrated on raster-interrupt handlers that change the scroll for the
-/// next line. Street Fighter II' writes BYR 113 CPU cycles (339 master
-/// cycles) into its handler, plus whatever the interrupted instruction
-/// adds, and Victory Run's sky split is as tight; both are steady on
-/// hardware, but with the line sampled right at the end of the blank
-/// (352 master cycles after the interrupt at 5 MHz) about one write in ten
-/// missed it and the split jumped a line. This is the least delay that
-/// catches the handlers' normal jitter; writes delayed further, by the
-/// sound timer's interrupt or a block transfer, still miss.
-pub const LINE_SAMPLE_DELAY: u32 = 12;
+/// No documented figure was found, so this is calibrated on raster
+/// handlers. They write the scroll registers in pairs, BYR and BXR a few
+/// dozen cycles apart, and the pair must land on the same line: Street
+/// Fighter II' writes BYR about 340 master cycles after its interrupt and
+/// BXR 60 later, so sampling right at the end of the blank (352 cycles in
+/// at 5 MHz) split them, drawing a torn row under its HUD and making the
+/// split jump a line whenever the handler started late. Logging every
+/// BYR/BXR pair over the card collection, 240 splits the fewest (25 games
+/// at 1% or more of their pairs, against 68 with no delay; none at
+/// 10 MHz, including uprough's hardware-tested demos). Above about 245 the
+/// English translation of Street Fighter II' splits its pairs, and above
+/// about 356 Gradius's title text moves up a line. Street Fighter II's
+/// writes held up past 240 by its sound-timer interrupt (under 1%) still
+/// miss.
+pub const LINE_SAMPLE_DELAY: u32 = 240;
 /// Where the output frame's left edge falls, in master cycles from the
 /// fixed reference that a line's display start delay (HDS) counts from. The
 /// frame is 1024 master cycles wide at every dot clock (256 / 341 / 512
@@ -352,7 +359,13 @@ pub struct System {
     line: u32,
     line_pos: u32,
     line_drawn: bool,
-    /// Master cycles into the current line at which its display starts.
+    /// Master cycles into the current line at which the horizontal blank
+    /// ends, and whether it has.
+    #[serde(default)]
+    blank_end_at: u32,
+    #[serde(default)]
+    blank_ended: bool,
+    /// Master cycles into the current line at which it is drawn.
     draw_at: u32,
     #[serde(skip)]
     line_buffer: Vec<u16>,
@@ -373,6 +386,8 @@ impl System {
             line: 0,
             line_pos: 0,
             line_drawn: false,
+            blank_end_at: 0,
+            blank_ended: false,
             draw_at: 0,
             line_buffer: Vec::new(),
             layers: Default::default(),
@@ -585,8 +600,8 @@ impl System {
             s.vdc2.begin_line(line);
         }
         let dot = self.bus.vce.dot_clock().master_per_dot();
-        self.draw_at =
-            (self.bus.vdc.hblank_dots() * dot + LINE_SAMPLE_DELAY).min(MASTER_PER_LINE - 1);
+        self.blank_end_at = (self.bus.vdc.hblank_dots() * dot).min(MASTER_PER_LINE - 1);
+        self.draw_at = (self.blank_end_at + LINE_SAMPLE_DELAY).min(MASTER_PER_LINE - 1);
     }
 
     /// Moves the beam forward by `master` cycles: each line's picture is drawn
@@ -600,6 +615,19 @@ impl System {
         self.line_pos += master;
         let mut frame_done = false;
         loop {
+            if !self.blank_ended && self.line_pos >= self.blank_end_at {
+                self.blank_ended = true;
+                self.bus.vdc.end_hblank();
+                if let Some(s) = &mut self.bus.sgx {
+                    s.vdc2.end_hblank();
+                }
+                if (FIRST_VISIBLE_LINE..FIRST_VISIBLE_LINE + VISIBLE_LINES).contains(&self.line) {
+                    self.bus.vdc.scan_sprites();
+                    if let Some(s) = &mut self.bus.sgx {
+                        s.vdc2.scan_sprites();
+                    }
+                }
+            }
             if !self.line_drawn && self.line_pos >= self.draw_at {
                 self.line_drawn = true;
                 self.bus.vdc.begin_display_period();
@@ -615,6 +643,7 @@ impl System {
             }
             self.line_pos -= MASTER_PER_LINE;
             self.line_drawn = false;
+            self.blank_ended = false;
             self.line += 1;
             if self.line == LINES_PER_FRAME {
                 self.line = 0;

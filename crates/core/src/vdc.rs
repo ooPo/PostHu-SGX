@@ -114,6 +114,9 @@ pub struct Vdc {
     /// setting: the overflow flag and interrupt still happen as usual).
     #[serde(skip)]
     unlimited_sprites: bool,
+    /// [`Vdc::scan_sprites`] has raised this line's sprite flags.
+    #[serde(skip)]
+    sprite_flags_done: bool,
 }
 
 /// One pixel of a VDC's output, with its layers kept apart.
@@ -178,6 +181,7 @@ impl Vdc {
             bg_line: Vec::new(),
             layer_line: Vec::new(),
             unlimited_sprites: false,
+            sprite_flags_done: false,
         }
     }
 
@@ -368,6 +372,7 @@ impl Vdc {
     /// Advances to `line`: updates the raster and scroll counters and raises
     /// the raster and vertical-blank interrupts.
     pub fn begin_line(&mut self, line: u32) {
+        self.sprite_flags_done = false;
         if line == self.display_start {
             self.in_display = true;
             self.first_display_line = true;
@@ -393,15 +398,12 @@ impl Vdc {
         }
     }
 
-    /// Called when the beam reaches the start of the line's display period
-    /// (after the horizontal blank). The background row counter advances
-    /// here, so a BYR write at any point before it shows as row BYR + 1.
-    ///
-    /// Vertical blank is also signalled here rather than at the raster
-    /// compare point: a raster interrupt set for the line after the display
-    /// must arrive separately from vblank (Hisou Kihei X-SERD tests RR first
-    /// and would otherwise skip its vblank work).
-    pub fn begin_display_period(&mut self) {
+    /// Called when the horizontal blank, as the registers set it, ends.
+    /// Vertical blank is signalled here rather than at the raster compare
+    /// point: a raster interrupt set for the line after the display must
+    /// arrive separately from vblank (Hisou Kihei X-SERD tests RR first and
+    /// would otherwise skip its vblank work).
+    pub fn end_hblank(&mut self) {
         if std::mem::take(&mut self.vblank_starting) {
             self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
             if self.satb_pending || self.regs[DCR] & DCR_SATB_AUTO != 0 {
@@ -409,6 +411,15 @@ impl Vdc {
                 self.satb_dma();
             }
         }
+    }
+
+    /// Called when the line's registers are sampled for drawing (see
+    /// `system::LINE_SAMPLE_DELAY`); ends the horizontal blank first if
+    /// [`Vdc::end_hblank`] has not been called. The background row counter
+    /// advances here, so a BYR write at any point before it shows as row
+    /// BYR + 1.
+    pub fn begin_display_period(&mut self) {
+        self.end_hblank();
         if !self.in_display {
             return;
         }
@@ -467,7 +478,8 @@ impl Vdc {
             }
         }
         if self.regs[CR] & CR_SPRITES != 0 {
-            self.render_sprites(width);
+            let raise = !std::mem::take(&mut self.sprite_flags_done);
+            self.render_sprites(width, raise);
             for (px, sp) in out.iter_mut().zip(&self.sprite_line) {
                 px.sprite = sp.index;
                 px.sprite_in_front = sp.in_front;
@@ -522,7 +534,23 @@ impl Vdc {
         }
     }
 
-    fn render_sprites(&mut self, width: usize) {
+    /// Finds the current line's sprites at the end of the horizontal blank
+    /// and raises the overflow and sprite 0 collision flags then, as the
+    /// hardware scans the sprite table during the blank; the line itself is
+    /// drawn later (see `system::LINE_SAMPLE_DELAY`).
+    pub fn scan_sprites(&mut self) {
+        // Flags are only set while their interrupt is enabled, so without
+        // either interrupt there is nothing to raise early.
+        let irqs = CR_OVERFLOW_IRQ | CR_COLLISION_IRQ;
+        if self.in_display && self.regs[CR] & CR_SPRITES != 0 && self.regs[CR] & irqs != 0 {
+            self.render_sprites(self.display_width(), true);
+            self.sprite_flags_done = true;
+        }
+    }
+
+    /// Draws the line's sprites into `sprite_line`, raising the overflow and
+    /// collision flags if `raise`.
+    fn render_sprites(&mut self, width: usize, raise: bool) {
         self.sprite_line.clear();
         self.sprite_line.resize(width, SpritePixel::default());
         let mut cells = 0;
@@ -539,7 +567,7 @@ impl Vdc {
             let cells_wide: u16 = if attr & 0x0100 != 0 { 2 } else { 1 };
             cells += u32::from(cells_wide);
             if cells > SPRITE_CELLS_PER_LINE {
-                if cells - u32::from(cells_wide) <= SPRITE_CELLS_PER_LINE {
+                if raise && cells - u32::from(cells_wide) <= SPRITE_CELLS_PER_LINE {
                     self.raise(status::OR, self.regs[CR] & CR_OVERFLOW_IRQ != 0);
                 }
                 if !self.unlimited_sprites {
@@ -585,7 +613,7 @@ impl Vdc {
                     let slot = &mut self.sprite_line[x];
                     if slot.index != 0 {
                         // A lower-numbered sprite already owns this pixel.
-                        if slot.sprite_zero {
+                        if raise && slot.sprite_zero {
                             self.raise(status::CR, self.regs[CR] & CR_COLLISION_IRQ != 0);
                         }
                         continue;
@@ -869,6 +897,30 @@ mod tests {
             assert_eq!(vdc.status & status::OR, status::OR);
             assert!(vdc.irq());
         }
+    }
+
+    #[test]
+    fn sprite_flags_raised_by_the_scan_not_again_when_drawn() {
+        let mut vdc = display();
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 16]);
+        for n in 0..17 {
+            put_sprite(&mut vdc, n, 64, 32 + 16 * n as u16, 0x100, 0);
+        }
+        set_reg(&mut vdc, CR as u8, CR_SPRITES | CR_OVERFLOW_IRQ);
+        start_display(&mut vdc);
+        vdc.scan_sprites();
+        assert_eq!(vdc.status & status::OR, status::OR, "raised by the scan");
+        vdc.read(0); // reading the status clears it
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_eq!(vdc.status & status::OR, 0, "not raised again when drawn");
+        assert_ne!(line[255], 0, "but the sprites are drawn");
+
+        // Without a scan (as in the debugger), drawing raises the flags.
+        vdc.begin_line(vdc.display_start + 1);
+        vdc.begin_display_period();
+        vdc.render_line(&mut line);
+        assert_eq!(vdc.status & status::OR, status::OR);
     }
 
     #[test]
