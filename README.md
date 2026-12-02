@@ -28,8 +28,8 @@ works.
   </tr>
 </table>
 
-<sub>Screenshots of freely distributed homebrew, shown with credit to their
-authors. The programs themselves are not part of this repository.</sub>
+<sub>Screenshots of freely distributed homebrew in the console's composite
+colours, shown with credit to their authors. The programs themselves are not part of this repository.</sub>
 
 ## Features
 
@@ -223,6 +223,8 @@ cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet
 ```
 
 `POSTHU_MULTITAP=1` attaches the multitap in the tools as well.
+`POSTHU_COLOURS=composite` (or a `.pal` file) gives the tools' images the
+window app's colours; they use plain RGB by default.
 `POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue`/`.chd` images;
 `POSTHU_BIOS_US` optionally names a card for discs tagged `(USA)`.
 `POSTHU_STATS=1` makes the window app print its average frame rate on exit.

@@ -32,12 +32,14 @@ mod dump;
 mod sheet;
 mod sweep;
 
+use posthu_core::colours::Colours;
 use posthu_core::cpu::disassemble;
 use posthu_core::joypad::buttons;
 use posthu_core::png;
 use posthu_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 /// The System Card for a disc: `POSTHU_BIOS_US` for discs tagged `(USA)`
 /// when set, else `POSTHU_BIOS` (as the app's `system_card_us` and
@@ -69,8 +71,21 @@ fn load_system(path: &Path) -> Result<System, String> {
 
 /// Applies options from the environment: `POSTHU_MULTITAP=1` attaches the
 /// multitap, `POSTHU_SIX_BUTTON=1` makes the pads 6-button pads; CD games
-/// get an Arcade Card unless `POSTHU_ARCADE=0`.
+/// get an Arcade Card unless `POSTHU_ARCADE=0`. `POSTHU_COLOURS` picks the
+/// colours of images written: `rgb` (the default), `composite`, or a `.pal`
+/// file.
 fn configure(mut system: System) -> System {
+    match std::env::var("POSTHU_COLOURS").as_deref() {
+        Err(_) | Ok("rgb") => {}
+        Ok("composite") => system.set_colours(Arc::new(Colours::composite())),
+        Ok(file) => match std::fs::read(file)
+            .map_err(|e| e.to_string())
+            .and_then(|b| Colours::from_pal(&b))
+        {
+            Ok(c) => system.set_colours(Arc::new(c)),
+            Err(e) => eprintln!("POSTHU_COLOURS: {file}: {e}; using rgb"),
+        },
+    }
     if std::env::var("POSTHU_SIX_BUTTON").is_ok_and(|v| v == "1") {
         system.set_six_button(true);
     }
