@@ -9,6 +9,7 @@ use crate::arcade::ArcadeCard;
 use crate::bram::BackupRam;
 use crate::cart::{Cartridge, Hardware, Model};
 use crate::cd::CdUnit;
+use crate::colours::Colours;
 use crate::cpu::{self, Cpu};
 use crate::disc::Disc;
 use crate::frame::Frame;
@@ -17,6 +18,7 @@ use crate::psg::Psg;
 use crate::vce::{DotClock, Vce};
 use crate::vdc::{Layers, Vdc};
 use crate::vpc::Vpc;
+use std::sync::Arc;
 
 /// Master clock cycles per scanline and scanlines per frame (NTSC).
 pub const MASTER_PER_LINE: u32 = 1365;
@@ -386,16 +388,40 @@ impl System {
         self.bus.joypad.set_multitap(attached);
     }
 
+    /// Sets how colours look (see [`Colours`]); a display setting, kept
+    /// through reset and loading states.
+    pub fn set_colours(&mut self, colours: Arc<Colours>) {
+        self.bus.vce.set_colours(colours);
+    }
+
+    /// Draws every sprite on a line instead of the hardware's 16 cells. The
+    /// overflow flag and interrupt are unchanged, so games run the same.
+    pub fn set_unlimited_sprites(&mut self, unlimited: bool) {
+        self.bus.vdc.set_unlimited_sprites(unlimited);
+        if let Some(s) = &mut self.bus.sgx {
+            s.vdc2.set_unlimited_sprites(unlimited);
+        }
+    }
+
+    /// Carries the display settings over to `other` (a reset or restored
+    /// machine).
+    fn copy_display_settings(&self, other: &mut System) {
+        other.set_colours(self.bus.vce.colours().clone());
+        other.set_unlimited_sprites(self.bus.vdc.unlimited_sprites());
+    }
+
     /// Presses the reset button: the machine restarts with the same card,
-    /// keeping the backup RAM and the controller setup.
+    /// keeping the backup RAM, the controller setup and display settings.
     pub fn reset(&mut self) {
         let cart = self.bus.cart.clone();
+        let mut fresh = System::new(cart);
+        self.copy_display_settings(&mut fresh);
         let bram = self.bus.bram.take();
         let multitap = self.bus.joypad.multitap();
         let six_button = self.bus.joypad.six_button();
         let mut old_cd = self.bus.cd.take();
         let arcade = self.bus.arcade.is_some();
-        *self = System::new(cart);
+        *self = fresh;
         if arcade {
             self.attach_arcade_card();
         }
@@ -448,7 +474,7 @@ impl System {
         if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
             new.take_disc_from(old);
         }
-        restored.bus.vce.rebuild_rgb();
+        self.copy_display_settings(&mut restored);
         let (width, height) = (restored.frame.width(), restored.frame.height());
         restored.frame = std::mem::take(&mut self.frame);
         restored.frame.resize(width, height);
@@ -668,6 +694,33 @@ mod tests {
 
     fn cart(model: Model) -> Cartridge {
         Cartridge::from_bytes(vec![0; 0x2000], model).unwrap()
+    }
+
+    #[test]
+    fn display_settings_survive_reset_and_states() {
+        let mut rom = vec![0xEA; 0x2000];
+        rom[..2].copy_from_slice(&[0x80, 0xFE]); // BRA -2
+        rom[0x1FFE] = 0x00;
+        rom[0x1FFF] = 0xE0;
+        let mut system = System::new(Cartridge::from_bytes(rom, Model::SuperGrafx).unwrap());
+        let composite = Arc::new(Colours::composite());
+        system.set_colours(composite.clone());
+        system.set_unlimited_sprites(true);
+        // Colour 1 of the palette: GRB $001.
+        system.bus.vce.write(2, 1);
+        system.bus.vce.write(4, 1);
+        system.bus.vce.write(5, 0);
+        assert_eq!(system.bus.vce.rgb(1), composite.get(1, false));
+        let state = system.save_state();
+
+        system.reset();
+        assert_eq!(**system.bus.vce.colours(), *composite);
+        assert!(system.bus.sgx.as_ref().unwrap().vdc2.unlimited_sprites());
+
+        system.set_colours(Arc::new(Colours::rgb()));
+        system.load_state(&state).unwrap();
+        assert_eq!(system.bus.vce.rgb(1), Colours::rgb().get(1, false));
+        assert!(system.bus.vdc.unlimited_sprites());
     }
 
     #[test]

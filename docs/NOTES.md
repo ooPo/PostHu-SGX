@@ -33,7 +33,8 @@ a difference.
 | Horizontal position | The frame is a fixed 1024-master-cycle window (256 / 341 / 512 dots). Each line's picture starts (HDS+1) × 8 + 16 dots after a fixed reference; HSW does not move it, since the VCE generates sync | Calibrated on the library, not on hardware: 402 of 417 commercial cards centre their picture at the same place at 5 and 7 MHz under this rule, and the rest within 8 dots. Counting HSW as well scattered them (Strip Fighter II, with HSW 16, would shift 112 pixels). The 16-dot delay is the one value that lines up the 5 and 7 MHz settings. Read per line, so mid-frame HDS changes move the lines below. |
 | VRAM-to-VRAM DMA | Instant | Takes time on hardware; games rarely depend on it. |
 | SATB DMA | Copied at the start of vertical blank; DS raised 4 lines later | Exact duration unverified. |
-| Sprite limit | 16 cells (16 px each) per line; later sprites dropped | Real hardware also has per-line fetch timing limits. |
+| Sprite limit | 16 cells (16 px each) per line; later sprites dropped. The frontend can draw them all (`sprite_limit = false`); the overflow flag and interrupt still happen at the 17th cell, so games run the same | Real hardware also has per-line fetch timing limits. |
+| Colours | Three tables (`colours.rs`): even RGB (each 3-bit level × 255/7, the core's default and what the tools use), composite (Kitrinx's generator output: the stock console's composite encoder is a non-linear lookup table, not an encoding of the RGB), or a user `.pal` file | Grayscale (VCE control bit 7) in composite uses the generator's conversion with the colour-difference signals at zero: assumed to be what turning the colour off does on the encoder; unverified. RGB and `.pal` grayscale use Rec. 601 luma. |
 | CG mode (MWR bit 7), sprite 2-bpp modes | Ignored | Rarely used. |
 | Region | `(USA)`/`(U)` in the file name selects TurboGrafx-16; else Japan | US cards lock out on a Japanese console. A CLI override is still to come. |
 

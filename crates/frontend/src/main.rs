@@ -16,7 +16,7 @@
 //!
 //! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, R (held; gamepad: left trigger) rewind, F3 reset, F2 screenshot, F6 scale mode,
-//! F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
+//! F4 colours (composite / RGB / palette file), F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
 //! Esc menu. The debugger opens in its own window; see `debugger`.
 
 mod config;
@@ -26,12 +26,15 @@ mod font;
 mod input;
 mod menu;
 
-use config::{Aspect, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings};
+use config::{
+    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings,
+};
 use debugger::Debugger;
 use font::{Font, Surface};
 use input::Bindings;
 use menu::{Action, Menu, Nav, Opt, Page};
 use posthu_core::cart::Region;
+use posthu_core::colours::Colours;
 use posthu_core::psg::SAMPLE_RATE;
 use posthu_core::rewind::Rewind;
 use posthu_core::{Cartridge, System, png};
@@ -47,7 +50,7 @@ use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator}
 use sdl3::video::{FullscreenType, Window, WindowContext};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Frame rate of the PC Engine: 21.477 MHz master clock / (1365 × 263) ≈ 59.826 Hz.
@@ -452,6 +455,8 @@ impl DebugWindow {
 #[derive(Clone, Copy)]
 enum Pick {
     Game,
+    /// A `.pal` colour file.
+    Palette,
     /// The Japanese (false) or USA (true) System Card.
     SystemCard(bool),
 }
@@ -490,6 +495,8 @@ struct App {
     recent: Vec<PathBuf>,
     picks: Picks,
     debugger: Debugger,
+    /// The colour table chosen by the settings.
+    colours: Arc<Colours>,
 }
 
 impl App {
@@ -533,13 +540,41 @@ impl App {
         }
     }
 
+    /// Builds the colour table from the settings and gives it to the
+    /// running game. A palette file that cannot be read falls back to
+    /// composite, with a message.
+    fn load_colours(&mut self, session: &mut Option<Session>) {
+        let colours = match self.settings.colours {
+            ColourSetting::Composite => Colours::composite(),
+            ColourSetting::Rgb => Colours::rgb(),
+            ColourSetting::File => {
+                let read = match self.settings.palette_path(&self.data_dir) {
+                    None => Err("no palette file chosen".to_string()),
+                    Some(path) => std::fs::read(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                        .and_then(|bytes| Colours::from_pal(&bytes)),
+                };
+                read.unwrap_or_else(|e| {
+                    self.say(format!("palette file: {e}; using composite"));
+                    Colours::composite()
+                })
+            }
+        };
+        self.colours = Arc::new(colours);
+        if let Some(s) = session {
+            s.system.set_colours(self.colours.clone());
+        }
+    }
+
     fn load_game(&mut self, session: &mut Option<Session>, path: &Path, audio: Option<&Audio>) {
         if let Some(old) = session {
             old.save_bram();
         }
         match Session::load(path, &self.settings, &self.data_dir) {
-            Ok(s) => {
+            Ok(mut s) => {
                 config::add_recent(&self.data_dir, &mut self.recent, path);
+                s.system.set_colours(self.colours.clone());
+                s.system.set_unlimited_sprites(!self.settings.sprite_limit);
                 *session = Some(s);
                 self.paused = false;
                 self.menu.close();
@@ -574,6 +609,16 @@ impl App {
                     pattern: "*",
                 },
             ],
+            Pick::Palette => &[
+                DialogFileFilter {
+                    name: "Palette (512 colours)",
+                    pattern: "pal",
+                },
+                DialogFileFilter {
+                    name: "All files",
+                    pattern: "*",
+                },
+            ],
         };
         let start = match pick {
             Pick::Game => self
@@ -581,7 +626,7 @@ impl App {
                 .first()
                 .and_then(|p| p.parent())
                 .map(Path::to_path_buf),
-            Pick::SystemCard(_) => None,
+            Pick::SystemCard(_) | Pick::Palette => None,
         };
         let tx = self.picks.0.clone();
         let result = show_open_file_dialog(
@@ -623,6 +668,12 @@ impl App {
                 self.settings_changed();
                 self.say(format!("System Card: {name}"));
             }
+            Pick::Palette => {
+                self.settings.palette_file = Some(path);
+                self.settings.colours = ColourSetting::File;
+                self.settings_changed();
+                self.load_colours(session);
+            }
         }
     }
 
@@ -659,6 +710,27 @@ impl App {
                     Filter::Linear => "filter: smooth".into(),
                     Filter::Crt => "filter: TV".into(),
                 }
+            }
+            Opt::Colours => {
+                s.colours = match s.colours {
+                    ColourSetting::Composite => ColourSetting::Rgb,
+                    ColourSetting::Rgb if s.palette_file.is_some() => ColourSetting::File,
+                    ColourSetting::Rgb | ColourSetting::File => ColourSetting::Composite,
+                };
+                let note = match s.colours {
+                    ColourSetting::Composite => "colours: composite",
+                    ColourSetting::Rgb => "colours: RGB",
+                    ColourSetting::File => "colours: palette file",
+                };
+                self.load_colours(session);
+                note.into()
+            }
+            Opt::SpriteLimit => {
+                s.sprite_limit = !s.sprite_limit;
+                if let Some(sys) = system {
+                    sys.set_unlimited_sprites(!s.sprite_limit);
+                }
+                String::new()
             }
             Opt::SixButton => {
                 s.six_button = !s.six_button;
@@ -718,6 +790,7 @@ impl App {
             Action::Quit => return true,
             Action::Open => self.pick_file(Pick::Game, canvas.window()),
             Action::SystemCard(us) => self.pick_file(Pick::SystemCard(us), canvas.window()),
+            Action::PaletteFile => self.pick_file(Pick::Palette, canvas.window()),
             Action::Recent(i) => {
                 if let Some(path) = self.recent.get(i).cloned() {
                     self.load_game(session, &path, audio);
@@ -868,6 +941,7 @@ impl App {
             Keycode::F3 => Action::Reset,
             Keycode::F5 => Action::SaveState(self.slot),
             Keycode::F7 => Action::LoadState(self.slot),
+            Keycode::F4 => Action::Toggle(Opt::Colours),
             Keycode::F6 => Action::Toggle(Opt::Scale),
             Keycode::F8 => Action::Toggle(Opt::Filter),
             Keycode::F9 => Action::Toggle(Opt::Aspect),
@@ -915,7 +989,9 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         menu: Menu::new(),
         picks: mpsc::channel(),
         debugger: Debugger::new(),
+        colours: Arc::new(Colours::composite()),
     };
+    app.load_colours(&mut None);
     let mut session: Option<Session> = None;
     if let Some(path) = path {
         app.load_game(&mut session, path, None);

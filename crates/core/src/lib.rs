@@ -12,6 +12,7 @@ pub mod cart;
 pub mod cd;
 #[cfg(feature = "chd")]
 mod chd_image;
+pub mod colours;
 pub mod cpu;
 pub mod disc;
 pub mod frame;

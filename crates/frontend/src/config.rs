@@ -82,6 +82,17 @@ aspect = 4:3
 # a faint RGB mask and glow).
 filter = nearest
 
+# Colours: composite (as a stock console's video output looks), rgb (the
+# console's digital colours, as an RGB mod shows them) or file (the .pal file
+# set by palette_file: 512 RGB colours, 1536 bytes).
+colours = composite
+# palette_file = palettes/my-palette.pal
+
+# The hardware shows at most 16 sprites (in 16-pixel cells) on a line and
+# drops the rest, which makes busy scenes flicker. Off draws them all; the
+# game still sees the limit, so it plays the same.
+sprite_limit = true
+
 # Console region: auto (from the file name or the game's own check),
 # japan (PC Engine) or usa (TurboGrafx-16).
 region = auto
@@ -162,6 +173,14 @@ pub enum Filter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColourSetting {
+    Composite,
+    Rgb,
+    /// The `.pal` file in `palette_file`.
+    File,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegionSetting {
     Auto,
     Japan,
@@ -173,6 +192,9 @@ pub struct Settings {
     pub scale: Scale,
     pub aspect: Aspect,
     pub filter: Filter,
+    pub colours: ColourSetting,
+    pub palette_file: Option<PathBuf>,
+    pub sprite_limit: bool,
     pub region: RegionSetting,
     pub multitap: bool,
     pub backup_ram: bool,
@@ -193,6 +215,9 @@ impl Default for Settings {
             scale: Scale::Fit,
             aspect: Aspect::Tv,
             filter: Filter::Nearest,
+            colours: ColourSetting::Composite,
+            palette_file: None,
+            sprite_limit: true,
             region: RegionSetting::Auto,
             multitap: false,
             backup_ram: true,
@@ -222,13 +247,12 @@ impl Settings {
         } else {
             self.system_card.as_ref()
         };
-        card.map(|p| {
-            if p.is_absolute() {
-                p.clone()
-            } else {
-                data_dir.join(p)
-            }
-        })
+        card.map(|p| resolve(p, data_dir))
+    }
+
+    /// `palette_file`, resolved against the data directory.
+    pub fn palette_path(&self, data_dir: &Path) -> Option<PathBuf> {
+        self.palette_file.as_ref().map(|p| resolve(p, data_dir))
     }
 
     /// Parses a settings file. Unknown keys and bad values are reported as
@@ -286,6 +310,20 @@ impl Settings {
                     ],
                 )
                 .map(|x| s.region = x),
+                "colours" | "colors" => pick(
+                    v,
+                    &[
+                        ("composite", ColourSetting::Composite),
+                        ("rgb", ColourSetting::Rgb),
+                        ("file", ColourSetting::File),
+                    ],
+                )
+                .map(|x| s.colours = x),
+                "palette_file" => {
+                    s.palette_file = Some(PathBuf::from(raw_value));
+                    Some(())
+                }
+                "sprite_limit" => bool_value.map(|b| s.sprite_limit = b),
                 "multitap" => bool_value.map(|b| s.multitap = b),
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
                 "six_button" => bool_value.map(|b| s.six_button = b),
@@ -347,6 +385,16 @@ impl Settings {
                 .into(),
             ),
             (
+                "colours".into(),
+                match self.colours {
+                    ColourSetting::Composite => "composite",
+                    ColourSetting::Rgb => "rgb",
+                    ColourSetting::File => "file",
+                }
+                .into(),
+            ),
+            ("sprite_limit".into(), on(self.sprite_limit)),
+            (
                 "region".into(),
                 match self.region {
                     RegionSetting::Auto => "auto",
@@ -362,6 +410,7 @@ impl Settings {
             ("rewind".into(), on(self.rewind)),
         ];
         for (key, path) in [
+            ("palette_file", &self.palette_file),
             ("system_card", &self.system_card),
             ("system_card_us", &self.system_card_us),
         ] {
@@ -396,6 +445,15 @@ impl Settings {
                     .join(", ");
             }
         }
+    }
+}
+
+/// `path`, relative to `data_dir` unless absolute.
+fn resolve(path: &Path, data_dir: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        data_dir.join(path)
     }
 }
 

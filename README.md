@@ -58,7 +58,9 @@ authors. The programs themselves are not part of this repository.</sub>
   gamepad, 2- or 6-button pads, optional five-player multitap, pause,
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
-  (scanlines, RGB mask and glow) filtering.
+  (scanlines, RGB mask and glow) filtering, the console's composite colours
+  (or plain RGB, or your own `.pal` file), and an option to lift the
+  per-line sprite limit.
 - **Debugger:** a second window (F12) with the CPU state, a disassembly
   that follows the program counter, breakpoints, stepping by instruction,
   over calls, by scanline or by frame, a memory view of the CPU's address
@@ -70,7 +72,8 @@ authors. The programs themselves are not part of this repository.</sub>
   disassembler, VRAM, palette and sprite dumps, audio recorder, save-state
   verifier, and the compatibility sweep with contact sheets.
 - **Clean-room and BSD licensed:** written from documentation, not from
-  other emulators' source.
+  other emulators' source. The composite colour table comes from Kitrinx's
+  MIT-licensed palette generator; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## No game data included
 
@@ -143,6 +146,7 @@ Default controls (change them under Controls in the menu):
 | R (hold) | Rewind (2×, no sound); gamepad: left trigger |
 | F3 | Reset |
 | F2 | Screenshot |
+| F4 | Colours (composite / RGB / palette file) |
 | F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / TV), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
 | F12 | Debugger window |
@@ -182,7 +186,8 @@ Everything is kept in one data folder (override with `POSTHU_DATA_DIR`):
 on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
-- `settings.txt`: scale, aspect, filter, region (auto / japan / usa),
+- `settings.txt`: scale, aspect, filter, colours (composite / rgb / file,
+  with `palette_file`), sprite limit, region (auto / japan / usa),
   multitap, 6-button pads, backup RAM, Arcade Card, rewind, the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System
@@ -250,4 +255,5 @@ Without the vectors, the CPU vector test is skipped (it prints a note).
 
 ## License
 
-BSD 3-Clause. See [LICENSE](LICENSE).
+BSD 3-Clause. See [LICENSE](LICENSE), and [THIRD_PARTY.md](THIRD_PARTY.md)
+for the composite colour table (MIT).

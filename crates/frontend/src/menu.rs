@@ -4,7 +4,7 @@
 //! the values shown are always live. Choosing an item yields an
 //! [`Action`] for the main loop; moving between pages is handled here.
 
-use crate::config::{Aspect, Filter, PAD_BUTTONS, RegionSetting, Scale, Settings};
+use crate::config::{Aspect, ColourSetting, Filter, PAD_BUTTONS, RegionSetting, Scale, Settings};
 use crate::font::{ADVANCE, Font, GLYPH_H, Surface, text_width};
 use std::path::PathBuf;
 
@@ -26,6 +26,8 @@ pub enum Opt {
     Scale,
     Aspect,
     Filter,
+    Colours,
+    SpriteLimit,
     SixButton,
     Multitap,
     Region,
@@ -53,6 +55,8 @@ pub enum Action {
     DefaultBindings(bool),
     /// Choose a System Card file: Japan (false) or USA (true).
     SystemCard(bool),
+    /// Choose a `.pal` colour file.
+    PaletteFile,
     Back,
     Quit,
     Nothing,
@@ -179,6 +183,27 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                     Filter::Crt => "TV",
                 },
                 Action::Toggle(Opt::Filter),
+            ),
+            item(
+                "Colours",
+                match s.colours {
+                    ColourSetting::Composite => "composite",
+                    ColourSetting::Rgb => "RGB",
+                    ColourSetting::File => "palette file",
+                },
+                Action::Toggle(Opt::Colours),
+            ),
+            item(
+                "Palette file",
+                s.palette_file
+                    .as_deref()
+                    .map_or("not set".into(), file_name),
+                Action::PaletteFile,
+            ),
+            item(
+                "Sprite limit",
+                on_off(s.sprite_limit),
+                Action::Toggle(Opt::SpriteLimit),
             ),
             item("Fullscreen", on_off(v.fullscreen), Action::Fullscreen),
         ],

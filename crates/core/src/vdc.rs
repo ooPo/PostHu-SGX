@@ -110,6 +110,10 @@ pub struct Vdc {
     bg_line: Vec<u16>,
     #[serde(skip)]
     layer_line: Vec<Layers>,
+    /// Draw every sprite on a line, past the hardware's 16 cells (a display
+    /// setting: the overflow flag and interrupt still happen as usual).
+    #[serde(skip)]
+    unlimited_sprites: bool,
 }
 
 /// One pixel of a VDC's output, with its layers kept apart.
@@ -173,6 +177,7 @@ impl Vdc {
             sprite_line: Vec::new(),
             bg_line: Vec::new(),
             layer_line: Vec::new(),
+            unlimited_sprites: false,
         }
     }
 
@@ -471,6 +476,15 @@ impl Vdc {
     }
 
     /// Draws the current line as palette indices, `display_width()` pixels.
+    /// Draws every sprite on a line instead of stopping at 16 cells.
+    pub fn set_unlimited_sprites(&mut self, unlimited: bool) {
+        self.unlimited_sprites = unlimited;
+    }
+
+    pub fn unlimited_sprites(&self) -> bool {
+        self.unlimited_sprites
+    }
+
     pub fn render_line(&mut self, out: &mut Vec<u16>) {
         let mut layers = std::mem::take(&mut self.layer_line);
         self.render_layers(&mut layers);
@@ -514,7 +528,7 @@ impl Vdc {
         let mut cells = 0;
 
         for n in 0..64 {
-            let entry = &self.sat[n * 4..n * 4 + 4];
+            let entry: [u16; 4] = self.sat[n * 4..n * 4 + 4].try_into().unwrap();
             let attr = entry[3];
             let height: u16 = [16, 32, 64, 64][usize::from((attr >> 12) & 3)];
             let top = entry[0] & 0x3FF;
@@ -525,8 +539,12 @@ impl Vdc {
             let cells_wide: u16 = if attr & 0x0100 != 0 { 2 } else { 1 };
             cells += u32::from(cells_wide);
             if cells > SPRITE_CELLS_PER_LINE {
-                self.raise(status::OR, self.regs[CR] & CR_OVERFLOW_IRQ != 0);
-                break;
+                if cells - u32::from(cells_wide) <= SPRITE_CELLS_PER_LINE {
+                    self.raise(status::OR, self.regs[CR] & CR_OVERFLOW_IRQ != 0);
+                }
+                if !self.unlimited_sprites {
+                    break;
+                }
             }
 
             let flip_x = attr & 0x0800 != 0;
@@ -829,6 +847,28 @@ mod tests {
         vdc.render_line(&mut line);
         assert_ne!(line[255], 0, "16th sprite drawn");
         assert_eq!(vdc.status & status::OR, status::OR);
+
+        // Sixteen sprites stacked at the left and a 17th at x = 100: drawn
+        // only without the limit, and the overflow is reported either way.
+        for unlimited in [false, true] {
+            let mut vdc = display();
+            vdc.set_unlimited_sprites(unlimited);
+            write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 16]);
+            for n in 0..16 {
+                put_sprite(&mut vdc, n, 64, 32, 0x100, 0);
+            }
+            put_sprite(&mut vdc, 16, 64, 132, 0x100, 0);
+            set_reg(&mut vdc, CR as u8, CR_SPRITES | CR_OVERFLOW_IRQ);
+            start_display(&mut vdc);
+            vdc.render_line(&mut line);
+            assert_eq!(
+                line[108] != 0,
+                unlimited,
+                "17th sprite, unlimited {unlimited}"
+            );
+            assert_eq!(vdc.status & status::OR, status::OR);
+            assert!(vdc.irq());
+        }
     }
 
     #[test]

@@ -4,6 +4,9 @@
 //! 9-bit GRB value) and selects the pixel clock. Entry 0 is the backdrop and
 //! entry 256 the overscan border colour.
 
+use crate::colours::Colours;
+use std::sync::Arc;
+
 /// Pixel clock, selected by bits 0-1 of the control register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DotClock {
@@ -45,26 +48,14 @@ pub struct Vce {
     /// `palette` converted to 0x00RRGGBB.
     #[serde(skip, default = "blank_rgb")]
     rgb: [u32; 512],
+    /// How GRB values look on screen: a display setting, not machine state.
+    #[serde(skip)]
+    colours: Arc<Colours>,
 }
 
 impl Default for Vce {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Expands a 3-bit channel to 8 bits.
-fn expand(v: u16) -> u32 {
-    u32::from(v & 7) * 255 / 7
-}
-
-fn to_rgb(colour: u16, grayscale: bool) -> u32 {
-    let (g, r, b) = (expand(colour >> 6), expand(colour >> 3), expand(colour));
-    if grayscale {
-        let y = (r * 299 + g * 587 + b * 114) / 1000;
-        (y << 16) | (y << 8) | y
-    } else {
-        (r << 16) | (g << 8) | b
     }
 }
 
@@ -77,8 +68,18 @@ impl Vce {
     pub(crate) fn rebuild_rgb(&mut self) {
         let gray = self.grayscale();
         for (rgb, &colour) in self.rgb.iter_mut().zip(&self.palette) {
-            *rgb = to_rgb(colour, gray);
+            *rgb = self.colours.get(colour, gray);
         }
+    }
+
+    /// Changes the colour table (see [`Colours`]).
+    pub fn set_colours(&mut self, colours: Arc<Colours>) {
+        self.colours = colours;
+        self.rebuild_rgb();
+    }
+
+    pub fn colours(&self) -> &Arc<Colours> {
+        &self.colours
     }
 
     pub fn new() -> Self {
@@ -87,6 +88,7 @@ impl Vce {
             addr: 0,
             palette: vec![0; 512],
             rgb: [0; 512],
+            colours: Arc::default(),
         }
     }
 
@@ -121,7 +123,7 @@ impl Vce {
     fn set_colour(&mut self, colour: u16) {
         let i = usize::from(self.addr);
         self.palette[i] = colour & 0x1FF;
-        self.rgb[i] = to_rgb(self.palette[i], self.grayscale());
+        self.rgb[i] = self.colours.get(self.palette[i], self.grayscale());
     }
 
     /// Reads register `offset` (the VCE decodes three address lines).
@@ -143,10 +145,7 @@ impl Vce {
                 let was_gray = self.grayscale();
                 self.control = value;
                 if was_gray != self.grayscale() {
-                    let gray = self.grayscale();
-                    for (rgb, &colour) in self.rgb.iter_mut().zip(&self.palette) {
-                        *rgb = to_rgb(colour, gray);
-                    }
+                    self.rebuild_rgb();
                 }
             }
             2 => self.addr = (self.addr & 0x100) | u16::from(value),
