@@ -14,7 +14,8 @@
 //!                                          6 frames from that frame
 //! posthu-tool sheet <frames> <out.png> <file>... [frame:buttons ...]
 //!                                          contact sheet of many images
-//! posthu-tool vdc <file> <frames>          VDC (and VPC) registers
+//! posthu-tool vdc <file> <frames> [frame:buttons ...]
+//!                                          VDC (and VPC) registers
 //! posthu-tool dis <file> <addr> [count] [frames]
 //!                                          disassemble at a logical address
 //! posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
@@ -106,7 +107,7 @@ const USAGE: &str = "usage:
   posthu-tool shot <file> <frames> <out.png> [frame:buttons ...]
     buttons: i ii select run up down left right (iii-vi with a 6-button pad), joined with +
   posthu-tool sheet <frames> <out.png> <file>... [frame:buttons ...]
-  posthu-tool vdc <file> <frames>
+  posthu-tool vdc <file> <frames> [frame:buttons ...]
   posthu-tool dis <file> <hex-addr> [count] [frames]
   posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
   posthu-tool statecheck <file> <frames>
@@ -149,8 +150,8 @@ fn main() -> ExitCode {
             Ok(frames) => sheet(frames, Path::new(&args[2]), &args[3..]),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[1])),
         },
-        Some("vdc") if args.len() == 3 => match args[2].parse::<u64>() {
-            Ok(frames) => vdc_dump(Path::new(&args[1]), frames),
+        Some("vdc") if args.len() >= 3 => match args[2].parse::<u64>() {
+            Ok(frames) => vdc_dump(Path::new(&args[1]), frames, &args[3..]),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
         },
         Some("wav") if args.len() >= 4 => match args[2].parse::<u64>() {
@@ -441,13 +442,15 @@ fn sheet(frames: u64, out: &Path, args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", out.display()))
 }
 
-fn vdc_dump(path: &Path, frames: u64) -> Result<(), String> {
+fn vdc_dump(path: &Path, frames: u64, inputs: &[String]) -> Result<(), String> {
+    let inputs = parse_inputs(inputs)?;
     const NAMES: [&str; 0x14] = [
         "MAWR", "MARR", "VWR", "-", "-", "CR", "RCR", "BXR", "BYR", "MWR", "HSR", "HDR", "VPR",
         "VDW", "VCR", "DCR", "SOUR", "DESR", "LENR", "SATB",
     ];
     let mut system = load_system(path)?;
-    for _ in 0..frames {
+    for n in 0..frames {
+        system.set_pad(0, held(&inputs, n));
         system.run_frame();
     }
     let bus = system.bus();

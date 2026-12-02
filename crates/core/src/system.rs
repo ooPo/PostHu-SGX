@@ -28,23 +28,39 @@ pub const MASTER_PER_LINE: u32 = 1365;
 /// dots).
 ///
 /// Calibrated on the game library: with the picture starting
-/// [`OUTPUT_DELAY_DOTS`] after the HDS delay, 402 of 417 surveyed cards
-/// centre their picture at the same place, 672 cycles, at both 5 and 7 MHz
-/// (e.g. HDS 2 with a 256-dot display, HDS 5 with 320 dots, HDS 3 with
-/// 352), and the rest within 8 dots. This window is centred there, so those
-/// games fill the frame as they always have and the others move as their
+/// [`output_delay`] after the HDS delay, 402 of 417 surveyed cards centre
+/// their picture at the same place, 672 cycles, at both 5 and 7 MHz (e.g.
+/// HDS 2 with a 256-dot display, HDS 5 with 320 dots, HDS 3 with 352), and
+/// the rest within 8 dots. This window is centred there, so those games
+/// fill the frame as they always have and the others move as their
 /// registers say.
 const WINDOW_START: i64 = 160;
-/// Dots between the end of the HDS delay and the first dot appearing on
-/// screen. Not documented: 16 is the one value that puts the common 5 MHz
-/// and 7 MHz settings at the same place on screen.
-const OUTPUT_DELAY_DOTS: i64 = 16;
+
+/// Master cycles between the end of the HDS delay and the first dot
+/// appearing on screen. Not documented, so calibrated on software:
+///
+/// - 5 and 7 MHz: 16 dots (64 and 48 cycles), the one value that puts the
+///   common commercial settings at the same place on screen.
+/// - 10 MHz: no commercial card uses it, but three hardware-tested sources
+///   agree. Chris Covell's demos and Artemio Urbina's 240p Test Suite (its
+///   512-dot screens) both use HDS 11 with 512 dots, and Touko's SuperGrafx
+///   programs HDS 10. -32 cycles centres HDS 11 like the commercial games
+///   (HDS 10 lands 8 dots left of it). Following the 5 and 7 MHz pattern
+///   instead (16 dots, +32 cycles) put all of them 32 dots right of centre,
+///   cutting off their right edge.
+fn output_delay(clock: DotClock) -> i64 {
+    match clock {
+        DotClock::Mhz5 => 64,
+        DotClock::Mhz7 => 48,
+        DotClock::Mhz10 => -32,
+    }
+}
 
 /// Offset of the active display within an output row (negative crops it),
 /// for a display start delay of `start_dots`.
 fn picture_left(start_dots: u32, clock: DotClock) -> isize {
     let dot = i64::from(clock.master_per_dot());
-    let start = (i64::from(start_dots) + OUTPUT_DELAY_DOTS) * dot;
+    let start = i64::from(start_dots) * dot + output_delay(clock);
     ((start - WINDOW_START) / dot) as isize
 }
 pub const LINES_PER_FRAME: u32 = 263;
@@ -752,6 +768,10 @@ mod tests {
         assert_eq!(picture_left(4 * 8, DotClock::Mhz7), (341 - 352) / 2);
         // A later start moves the picture right, a dot per dot.
         assert_eq!(picture_left(4 * 8, DotClock::Mhz5), 8);
+        // HDS 11 with 512 dots at 10 MHz (Chris Covell, the 240p Test
+        // Suite) fills the 512-wide frame; HDS 10 (Touko) sits 8 dots left.
+        assert_eq!(picture_left(12 * 8, DotClock::Mhz10), 0);
+        assert_eq!(picture_left(11 * 8, DotClock::Mhz10), -8);
     }
 
     #[test]
