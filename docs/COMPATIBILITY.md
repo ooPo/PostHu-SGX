@@ -75,7 +75,7 @@ right cards all nine run (one minute, 5 seconds for the whole sweep):
 | Image | Symptom | Notes |
 |---|---|---|
 | Color test (PD) | Reported blank | Correct: it fills the screen with one colour. |
-| Gradius, Salamander, Coryoon | Raster splits may land a line off | They write each split's two scroll registers too far apart for the whole-line renderer; needs mid-line register changes. |
+| Gradius, Salamander, Coryoon | Not confirmed: raster splits could land a line off | Their split handlers write the two scroll registers far apart, so they may be taken on different lines; no visible fault has been seen. See NOTES.md (Line timing). |
 | Power League II (J) | Field perspective may be one line off | Follows the BYR + 1 rule; needs a hardware comparison. |
 | Energy (J) | Silent, static title for ~30 s | Correct: the game ignores Run until its attract timer runs out. |
 

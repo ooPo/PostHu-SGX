@@ -71,7 +71,8 @@
 17. **Frame log** ✅ The debugger lists each frame's video register
     writes, VDC flags and interrupts with the line, the point in the line,
     and the line each change is drawn on.
-18. **Next:** accuracy follow-ups as games turn them up (mid-line register
-    changes for Konami's raster splits; more CD coverage). A browser build
+18. **Next:** accuracy follow-ups as games turn them up (more CD coverage).
+    Mid-line register changes are not planned: the HuC6270 manual says
+    the chip takes scroll changes once per line (see NOTES.md). A browser build
     is not planned. CI waits until the repository is public (Linux and
     macOS, CPU vectors cached and pinned).
