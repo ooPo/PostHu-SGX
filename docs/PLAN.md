@@ -68,7 +68,10 @@
 16. **Code health** ✅ The desktop app's 1,480-line `main.rs` split into
     `app` (state, actions, events, and running and drawing a frame),
     `session`, `audio` and `video`.
-17. **Next:** accuracy follow-ups as games turn them up (mid-line register
+17. **Frame log** ✅ The debugger lists each frame's video register
+    writes, VDC flags and interrupts with the line, the point in the line,
+    and the line each change is drawn on.
+18. **Next:** accuracy follow-ups as games turn them up (mid-line register
     changes for Konami's raster splits; more CD coverage). A browser build
     is not planned. CI waits until the repository is public (Linux and
     macOS, CPU vectors cached and pinned).

@@ -10,11 +10,21 @@
 //! page, 1 / 2 which VDC (SuperGrafx), Home back to the PC. The mouse wheel
 //! scrolls the pane under it; clicking a code line moves the cursor there,
 //! and clicking its left edge toggles a breakpoint.
+//!
+//! T also shows the frame log (see `posthu_core::trace`): every VDC
+//! register write (except VRAM data), VCE and SuperGrafx priority write,
+//! VDC flag and interrupt of the last frame (or, while halted, the frame
+//! so far), with the line, master cycles into it, the line the change is
+//! drawn on when that is the next one, and the instruction's address.
+//! [ and ] page through it (with Shift: to the start or end), and Q
+//! (quiet) hides or shows colour writes and timer interrupts, which some
+//! games make hundreds of times a frame.
 
 use crate::font::{ADVANCE, Font, Surface};
 use posthu_core::System;
 use posthu_core::cpu::{disassemble, flags};
-use posthu_core::vdc::Vdc;
+use posthu_core::trace::{Entry, Event};
+use posthu_core::vdc::{Vdc, status};
 use sdl3::keyboard::Keycode;
 use std::collections::BTreeSet;
 
@@ -31,6 +41,9 @@ const CODE_ROWS: usize = 30;
 const MEM_ROW: i32 = 39;
 const MEM_ROWS: u32 = 16;
 const HELP_ROW: i32 = 57;
+
+/// Rows of the frame log shown at once.
+const LOG_ROWS: usize = 32;
 
 /// Tiles shown per page (32 across, 16 down).
 const TILES_PER_PAGE: u16 = 512;
@@ -70,6 +83,8 @@ enum Space {
 enum Lower {
     Tiles,
     Sprites,
+    /// The frame log.
+    Log,
 }
 
 pub struct Debugger {
@@ -95,6 +110,10 @@ pub struct Debugger {
     entry: Option<String>,
     /// Addresses of the code rows drawn last, for the mouse.
     code_rows: Vec<u16>,
+    /// First frame log entry shown.
+    log_top: usize,
+    /// Whether the frame log hides VCE colour writes and timer interrupts.
+    log_quiet: bool,
 }
 
 fn hex(c: Keycode) -> Option<char> {
@@ -132,6 +151,8 @@ impl Debugger {
             tile_palette: 0,
             entry: None,
             code_rows: Vec::new(),
+            log_top: 0,
+            log_quiet: false,
         }
     }
 
@@ -419,8 +440,17 @@ impl Debugger {
             Keycode::T => {
                 self.lower = match self.lower {
                     Lower::Tiles => Lower::Sprites,
-                    Lower::Sprites => Lower::Tiles,
+                    Lower::Sprites => Lower::Log,
+                    Lower::Log => Lower::Tiles,
                 };
+            }
+            Keycode::LeftBracket if shift => self.log_top = 0,
+            Keycode::RightBracket if shift => self.log_top = usize::MAX,
+            Keycode::LeftBracket => self.log_top = self.log_top.saturating_sub(LOG_ROWS),
+            Keycode::RightBracket => self.log_top = self.log_top.saturating_add(LOG_ROWS),
+            Keycode::Q => {
+                self.log_quiet = !self.log_quiet;
+                self.log_top = 0;
             }
             Keycode::P => {
                 self.tile_palette = (self.tile_palette + if shift { 31 } else { 1 }) % 32;
@@ -467,6 +497,10 @@ impl Debugger {
             return;
         };
         if x >= RIGHT {
+            if self.lower == Lower::Log && y >= MARGIN + 24 * ROW {
+                let step = -lines as isize * 3;
+                self.log_top = self.log_top.saturating_add_signed(step);
+            }
             return;
         }
         if y < MEM_ROW * ROW {
@@ -513,6 +547,7 @@ impl Debugger {
         match self.lower {
             Lower::Tiles => self.draw_tiles(s, font, system),
             Lower::Sprites => self.draw_sprites(s, font, system),
+            Lower::Log => self.draw_log(s, font, system),
         }
         self.draw_help(s, font);
     }
@@ -828,6 +863,54 @@ impl Debugger {
         }
     }
 
+    fn draw_log(&mut self, s: &mut Surface, font: &Font, system: &System) {
+        let at = |row: i32| MARGIN + row * ROW;
+        let Some(trace) = system.trace() else {
+            s.text(font, RIGHT, at(24), "Frame log: off", HEAD);
+            return;
+        };
+        let ((entries, full), which) = if self.halted {
+            (trace.this_frame(), "this frame so far")
+        } else {
+            (trace.last_frame(), "last frame")
+        };
+        let shown: Vec<&Entry> = entries
+            .iter()
+            .filter(|e| !self.log_quiet || !is_noise(&e.event))
+            .collect();
+        self.log_top = self.log_top.min(shown.len().saturating_sub(LOG_ROWS));
+        let (_, draw_at) = system.line_position();
+        s.text(
+            font,
+            RIGHT,
+            at(24),
+            &format!(
+                "Log: {which}, {}{}{}  drawn at +{draw_at}",
+                shown.len(),
+                if full { "+" } else { "" },
+                if self.log_quiet { " quiet" } else { "" }
+            ),
+            HEAD,
+        );
+        let sgx = system.bus().sgx.is_some();
+        for (row, entry) in shown.iter().skip(self.log_top).take(LOG_ROWS).enumerate() {
+            let next = if entry.drawn_on != entry.line {
+                format!(">{:<3}", entry.drawn_on)
+            } else {
+                "    ".into()
+            };
+            let pc = entry.pc.map_or("    ".into(), |pc| format!("{pc:04X}"));
+            let (text, colour) = describe(&entry.event, sgx);
+            s.text(
+                font,
+                RIGHT,
+                at(25 + row as i32),
+                &format!("{:3} +{:4} {next} {pc} {text}", entry.line, entry.position),
+                colour,
+            );
+        }
+    }
+
     fn draw_help(&self, s: &mut Surface, font: &Font) {
         let y = MARGIN + HELP_ROW * ROW;
         if let Some(text) = &self.entry {
@@ -855,9 +938,72 @@ impl Debugger {
             font,
             MARGIN,
             y + ROW,
-            "Tab code/memory  V CPU/VRAM  T tiles/sprites  P palette  , . tile page  F12 close",
+            "Tab code/memory  V CPU/VRAM  T tiles/sprites/log  P palette  , . tile page  [ ] log page  Q quiet  F12 close",
             DIM,
         );
+    }
+}
+
+/// Events the quiet frame log leaves out: colour writes and timer
+/// interrupts, which some games make hundreds of times a frame.
+fn is_noise(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::VceColour { .. } | Event::Interrupt { vector: 0xFFFA }
+    )
+}
+
+/// A frame log event as text, and its colour.
+fn describe(event: &Event, sgx: bool) -> (String, u32) {
+    let chip = |n: u8| {
+        if sgx {
+            format!("VDC{}", n + 1)
+        } else {
+            "VDC".into()
+        }
+    };
+    match *event {
+        Event::VdcRegister {
+            chip: n,
+            reg,
+            value,
+            high,
+        } => {
+            let name = VDC_NAMES.get(usize::from(reg)).copied().unwrap_or("-");
+            let byte = if high { "hi" } else { "lo" };
+            (
+                format!("{} {reg:02X} {name:<5}{byte} {value:04X}", chip(n)),
+                TEXT,
+            )
+        }
+        Event::VceControl { value } => (format!("VCE control {value:02X}"), DIM),
+        Event::VceColour { index, value } => (format!("VCE colour {index:03X} = {value:03X}"), DIM),
+        Event::Vpc { reg, value } => (format!("VPC {reg:X} = {value:02X}"), DIM),
+        Event::VdcFlags { chip: n, flags } => {
+            let names = [
+                (status::CR, "collision"),
+                (status::OR, "overflow"),
+                (status::RR, "raster"),
+                (status::DS, "SATB DMA"),
+                (status::DV, "VRAM DMA"),
+                (status::VD, "vblank"),
+            ];
+            let set: Vec<&str> = names
+                .iter()
+                .filter(|(bit, _)| flags & bit != 0)
+                .map(|&(_, name)| name)
+                .collect();
+            (format!("{} flag: {}", chip(n), set.join(", ")), HEAD)
+        }
+        Event::Interrupt { vector } => {
+            let name = match vector {
+                0xFFF8 => "IRQ1 (VDC)",
+                0xFFFA => "timer",
+                0xFFF6 => "IRQ2 (CD / BRK)",
+                _ => "interrupt",
+            };
+            (format!("-> {name} handler"), PC)
+        }
     }
 }
 
@@ -959,5 +1105,53 @@ mod tests {
         d.key(Keycode::V, false, Some(&mut sys));
         d.draw(&mut s, &font, Some(&sys));
         d.draw(&mut s, &font, None);
+    }
+
+    #[test]
+    fn frame_log_view_pages_and_filters() {
+        let mut sys = system();
+        sys.set_trace(true);
+        sys.run_frame();
+        sys.run_frame();
+        let mut d = Debugger::new();
+        d.show(Some(&sys));
+        d.key(Keycode::T, false, Some(&mut sys));
+        d.key(Keycode::T, false, Some(&mut sys));
+        assert_eq!(d.lower, Lower::Log);
+        let (mut s, font) = (Surface::new(), Font::new());
+        d.draw(&mut s, &font, Some(&sys));
+        // Paging past the end is held at the last page.
+        d.key(Keycode::RightBracket, true, Some(&mut sys));
+        d.draw(&mut s, &font, Some(&sys));
+        let (entries, _) = sys.trace().unwrap().last_frame();
+        assert_eq!(d.log_top, entries.len().saturating_sub(LOG_ROWS));
+        d.key(Keycode::LeftBracket, true, Some(&mut sys));
+        assert_eq!(d.log_top, 0);
+        d.key(Keycode::Q, false, Some(&mut sys));
+        assert!(d.log_quiet);
+        d.key(Keycode::T, false, Some(&mut sys));
+        assert_eq!(d.lower, Lower::Tiles);
+    }
+
+    #[test]
+    fn frame_log_text() {
+        let (text, _) = describe(
+            &Event::VdcRegister {
+                chip: 1,
+                reg: 8,
+                value: 0x34,
+                high: false,
+            },
+            true,
+        );
+        assert_eq!(text, "VDC2 08 BYR  lo 0034");
+        let (text, _) = describe(
+            &Event::VdcFlags {
+                chip: 0,
+                flags: status::RR | status::VD,
+            },
+            false,
+        );
+        assert_eq!(text, "VDC flag: raster, vblank");
     }
 }

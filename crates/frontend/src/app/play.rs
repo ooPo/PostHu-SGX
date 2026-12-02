@@ -93,6 +93,9 @@ impl App {
             audio.clear();
         }
         self.was_rewinding = rewinding;
+        if let Some(s) = session.as_mut() {
+            s.system.set_trace(self.debugger.open);
+        }
         if let Some(s) = session.as_mut().filter(|_| running) {
             if rewinding {
                 // Step back one recorded state and show its next frame.

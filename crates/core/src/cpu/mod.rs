@@ -109,6 +109,9 @@ pub struct Cpu {
     /// within it (see `read_timer`).
     #[serde(skip)]
     instruction_cycles: u32,
+    /// The vector of the interrupt the last step entered, for the frame log.
+    #[serde(skip)]
+    entered: Option<u16>,
     /// Total master clock cycles since power-on.
     master_cycles: u64,
     zp_base: u16,
@@ -141,6 +144,7 @@ impl Cpu {
             io_buffer: 0,
             extra_cycles: 0,
             instruction_cycles: 0,
+            entered: None,
             master_cycles: 0,
             zp_base: 0x2000,
             stack_base: 0x2100,
@@ -174,12 +178,20 @@ impl Cpu {
         (u32::from(self.mpr[usize::from(addr >> 13)]) << 13) | u32::from(addr & 0x1FFF)
     }
 
+    /// The vector of the interrupt handler the last [`Cpu::step`] entered,
+    /// if it entered one.
+    pub fn entered_interrupt(&self) -> Option<u16> {
+        self.entered
+    }
+
     /// Runs one instruction, or enters one interrupt handler, and returns the
     /// master clock cycles it took.
     pub fn step<B: Bus>(&mut self, bus: &mut B) -> u32 {
         self.extra_cycles = 0;
+        self.entered = None;
         let cycles = if let Some(vector) = self.pending_interrupt(bus) {
             self.enter_interrupt(bus, vector, false);
+            self.entered = Some(vector);
             INTERRUPT_CYCLES
         } else {
             let opcode = self.fetch(bus);

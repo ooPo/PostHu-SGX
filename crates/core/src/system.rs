@@ -15,6 +15,7 @@ use crate::disc::Disc;
 use crate::frame::Frame;
 use crate::joypad::Joypad;
 use crate::psg::Psg;
+use crate::trace::{Entry, Event, Trace};
 use crate::vce::{DotClock, Vce};
 use crate::vdc::{Layers, Vdc};
 use crate::vpc::Vpc;
@@ -157,7 +158,12 @@ pub struct Bus {
     pub cd: Option<CdUnit>,
     /// The Arcade Card, when attached ([`System::attach_arcade_card`]).
     pub arcade: Option<ArcadeCard>,
-    // A later milestone adds the CD-ROM unit.
+    /// Whether writes are noted for the frame log, and those noted during
+    /// the current instruction (see [`crate::trace`]).
+    #[serde(skip)]
+    tracing: bool,
+    #[serde(skip)]
+    noted: Vec<Event>,
 }
 
 /// The SuperGrafx's extra video hardware.
@@ -201,6 +207,55 @@ impl Bus {
             bram: Some(BackupRam::new()),
             cd: None,
             arcade: None,
+            tracing: false,
+            noted: Vec::new(),
+        }
+    }
+
+    /// Notes a write to a VDC's port 2 or 3 for the frame log. VRAM data
+    /// writes are left out: uploads would swamp the log.
+    fn note_vdc_write(&mut self, chip: u8, port: u8) {
+        if !self.tracing || port & 3 < 2 {
+            return;
+        }
+        let vdc = match chip {
+            0 => &self.vdc,
+            _ => match &self.sgx {
+                Some(s) => &s.vdc2,
+                None => return,
+            },
+        };
+        let reg = vdc.selected_register();
+        if reg == 2 {
+            return;
+        }
+        self.noted.push(Event::VdcRegister {
+            chip,
+            reg: reg as u8,
+            value: vdc.registers()[reg],
+            high: port & 3 == 3,
+        });
+    }
+
+    /// Notes a VCE write for the frame log (made before the write, so the
+    /// colour index is the one written).
+    fn note_vce_write(&mut self, reg: u8, value: u8) {
+        if !self.tracing {
+            return;
+        }
+        match reg & 7 {
+            0 => self.noted.push(Event::VceControl { value }),
+            4 | 5 => {
+                let index = self.vce.colour_address();
+                let old = self.vce.colour(index);
+                let value = if reg & 7 == 4 {
+                    (old & 0x100) | u16::from(value)
+                } else {
+                    (old & 0xFF) | (u16::from(value & 1) << 8)
+                };
+                self.noted.push(Event::VceColour { index, value });
+            }
+            _ => {}
         }
     }
 
@@ -298,18 +353,28 @@ impl cpu::Bus for Bus {
                 self.ram[i] = value;
             }
             0xFF => match self.io_target((addr & 0x1FFF) as u16) {
-                IoTarget::Vdc(port) => self.vdc.write(port, value),
+                IoTarget::Vdc(port) => {
+                    self.vdc.write(port, value);
+                    self.note_vdc_write(0, port);
+                }
                 IoTarget::Vdc2(port) => {
                     if let Some(s) = &mut self.sgx {
                         s.vdc2.write(port, value);
                     }
+                    self.note_vdc_write(1, port);
                 }
                 IoTarget::Vpc(reg) => {
                     if let Some(s) = &mut self.sgx {
                         s.vpc.write(reg, value);
+                        if self.tracing {
+                            self.noted.push(Event::Vpc { reg, value });
+                        }
                     }
                 }
-                IoTarget::Vce(reg) => self.vce.write(reg, value),
+                IoTarget::Vce(reg) => {
+                    self.note_vce_write(reg, value);
+                    self.vce.write(reg, value);
+                }
                 IoTarget::Psg(reg) => self.psg.write(reg, value),
                 IoTarget::Joypad => self.joypad.write(value),
                 IoTarget::Arcade(reg) => {
@@ -345,8 +410,14 @@ impl cpu::Bus for Bus {
 
     fn write_vdc_direct(&mut self, port: u8, value: u8) {
         match &mut self.sgx {
-            Some(s) if s.vpc.st_to_vdc2() => s.vdc2.write(port, value),
-            _ => self.vdc.write(port, value),
+            Some(s) if s.vpc.st_to_vdc2() => {
+                s.vdc2.write(port, value);
+                self.note_vdc_write(1, port);
+            }
+            _ => {
+                self.vdc.write(port, value);
+                self.note_vdc_write(0, port);
+            }
         }
     }
 }
@@ -371,6 +442,9 @@ pub struct System {
     line_buffer: Vec<u16>,
     #[serde(skip)]
     layers: [Vec<Layers>; 2],
+    /// The frame log, while enabled (see [`crate::trace`]).
+    #[serde(skip)]
+    trace: Option<Trace>,
 }
 
 impl System {
@@ -391,6 +465,7 @@ impl System {
             draw_at: 0,
             line_buffer: Vec::new(),
             layers: Default::default(),
+            trace: None,
         };
         system.begin_frame();
         system
@@ -450,6 +525,72 @@ impl System {
         }
     }
 
+    /// Turns the frame log on or off (see [`crate::trace`]); the debugger
+    /// keeps it on while open. Off, it costs nothing.
+    pub fn set_trace(&mut self, on: bool) {
+        if on != self.trace.is_some() {
+            self.trace = on.then(Trace::default);
+            self.bus.tracing = on;
+            self.bus.noted.clear();
+        }
+    }
+
+    /// The frame log, if on.
+    pub fn trace(&self) -> Option<&Trace> {
+        self.trace.as_ref()
+    }
+
+    /// Adds an event to the frame log at the beam's position. A change
+    /// made before the line's registers are sampled is drawn on this line;
+    /// later ones on the next.
+    fn log(&mut self, position: u32, pc: Option<u16>, event: Event) {
+        let drawn_on = if self.line_drawn {
+            (self.line + 1) % LINES_PER_FRAME
+        } else {
+            self.line
+        };
+        if let Some(trace) = &mut self.trace {
+            trace.push(Entry {
+                line: self.line,
+                position,
+                drawn_on,
+                pc,
+                event,
+            });
+        }
+    }
+
+    /// Logs the interrupt and writes of the instruction that started at
+    /// `pc`, at its starting position.
+    fn log_instruction(&mut self, pc: u16) {
+        let position = self.line_pos;
+        if let Some(vector) = self.cpu.entered_interrupt() {
+            self.log(position, Some(pc), Event::Interrupt { vector });
+        }
+        let noted = std::mem::take(&mut self.bus.noted);
+        for &event in &noted {
+            self.log(position, Some(pc), event);
+        }
+        self.bus.noted = noted;
+        self.bus.noted.clear();
+        self.log_vdc_flags(position);
+    }
+
+    /// Logs the VDC status flags raised since the last call.
+    fn log_vdc_flags(&mut self, position: u32) {
+        if self.trace.is_none() {
+            return;
+        }
+        let flags = self.bus.vdc.take_raised();
+        if flags != 0 {
+            self.log(position, None, Event::VdcFlags { chip: 0, flags });
+        }
+        let flags = self.bus.sgx.as_mut().map_or(0, |s| s.vdc2.take_raised());
+        if flags != 0 {
+            self.log(position, None, Event::VdcFlags { chip: 1, flags });
+        }
+    }
+
     /// Carries the display settings over to `other` (a reset or restored
     /// machine).
     fn copy_display_settings(&self, other: &mut System) {
@@ -468,6 +609,7 @@ impl System {
         let six_button = self.bus.joypad.six_button();
         let mut old_cd = self.bus.cd.take();
         let arcade = self.bus.arcade.is_some();
+        fresh.set_trace(self.trace.is_some());
         *self = fresh;
         if arcade {
             self.attach_arcade_card();
@@ -525,6 +667,8 @@ impl System {
         let (width, height) = (restored.frame.width(), restored.frame.height());
         restored.frame = std::mem::take(&mut self.frame);
         restored.frame.resize(width, height);
+        restored.bus.tracing = self.bus.tracing;
+        restored.trace = self.trace.take();
         *self = restored;
         Ok(())
     }
@@ -554,7 +698,11 @@ impl System {
     /// Runs one CPU instruction (or interrupt entry) and advances video
     /// timing by the time it took. Returns true if a frame was completed.
     pub fn step_instruction(&mut self) -> bool {
+        let pc = self.cpu.pc;
         let cycles = self.cpu.step(&mut self.bus);
+        if self.trace.is_some() {
+            self.log_instruction(pc);
+        }
         self.advance(cycles)
     }
 
@@ -627,6 +775,7 @@ impl System {
                         s.vdc2.scan_sprites();
                     }
                 }
+                self.log_vdc_flags(self.blank_end_at);
             }
             if !self.line_drawn && self.line_pos >= self.draw_at {
                 self.line_drawn = true;
@@ -649,10 +798,14 @@ impl System {
                 self.line = 0;
                 self.frame_count += 1;
                 frame_done = true;
+                if let Some(trace) = &mut self.trace {
+                    trace.end_frame();
+                }
                 self.begin_frame();
             } else {
                 self.begin_line(self.line);
             }
+            self.log_vdc_flags(0);
         }
     }
 
@@ -783,6 +936,68 @@ mod tests {
         system.load_state(&state).unwrap();
         assert_eq!(system.bus.vce.rgb(1), Colours::rgb().get(1, false));
         assert!(system.bus.vdc.unlimited_sprites());
+    }
+
+    #[test]
+    fn frame_log_records_writes_flags_and_interrupts() {
+        let mut rom = vec![0xEA; 0x2000];
+        #[rustfmt::skip]
+        let code = [
+            0xA9, 0xFF, 0x53, 0x01, // LDA #$FF; TAM #1: I/O at $0000
+            0x03, 0x05, 0x13, 0x08, 0x23, 0x00, // CR = $0008 (vblank interrupt)
+            0x03, 0x08, 0x13, 0x34, 0x23, 0x00, // BYR = $0034
+            0x58, 0x80, 0xFE, // CLI; BRA -2
+        ];
+        rom[..code.len()].copy_from_slice(&code);
+        // The interrupt handler at $E020: LDA $0000 (acknowledge); RTI.
+        rom[0x20..0x24].copy_from_slice(&[0xAD, 0x00, 0x00, 0x40]);
+        rom[0x1FF8..0x1FFA].copy_from_slice(&[0x20, 0xE0]);
+        rom[0x1FFE..].copy_from_slice(&[0x00, 0xE0]);
+        let mut system = System::new(Cartridge::from_bytes(rom, Model::PcEngine).unwrap());
+        system.set_trace(true);
+        system.run_frame();
+        let (entries, full) = system.trace().unwrap().last_frame();
+        assert!(!full);
+        let byr: Vec<_> = entries
+            .iter()
+            .filter(|e| matches!(e.event, Event::VdcRegister { reg: 8, .. }))
+            .collect();
+        assert_eq!(byr.len(), 2, "both bytes: {entries:#?}");
+        assert_eq!(
+            byr[0].event,
+            Event::VdcRegister {
+                chip: 0,
+                reg: 8,
+                value: 0x34,
+                high: false
+            }
+        );
+        assert_eq!(byr[0].pc, Some(0xE00C), "the ST1");
+        let vblank = entries
+            .iter()
+            .position(|e| {
+                e.event
+                    == Event::VdcFlags {
+                        chip: 0,
+                        flags: crate::vdc::status::VD,
+                    }
+            })
+            .expect("vblank flag raised");
+        let irq = entries
+            .iter()
+            .position(|e| e.event == Event::Interrupt { vector: 0xFFF8 })
+            .expect("interrupt taken");
+        assert!(vblank < irq);
+        assert_eq!(entries[irq].line, entries[vblank].line);
+        assert!(entries[irq].position >= entries[vblank].position);
+
+        // A change made after a line is drawn is drawn on the next line.
+        for e in entries {
+            assert!(e.drawn_on == e.line || e.drawn_on == (e.line + 1) % LINES_PER_FRAME);
+        }
+        // Turning it off drops the log.
+        system.set_trace(false);
+        assert!(system.trace().is_none());
     }
 
     #[test]

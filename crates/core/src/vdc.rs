@@ -85,6 +85,10 @@ pub struct Vdc {
     /// Address register: selects which register ports 2/3 access.
     ar: usize,
     status: u8,
+    /// Status flags raised since [`Vdc::take_raised`] last collected them,
+    /// for the frame log.
+    #[serde(skip)]
+    raised: u8,
     irq: bool,
     /// Prefetched word for VRAM reads through VRR.
     read_buffer: u16,
@@ -176,6 +180,7 @@ impl Vdc {
             regs: [0; 0x20],
             ar: 0,
             status: 0,
+            raised: 0,
             irq: false,
             read_buffer: 0,
             satb_pending: false,
@@ -281,8 +286,19 @@ impl Vdc {
     fn raise(&mut self, flag: u8, enabled: bool) {
         if enabled {
             self.status |= flag;
+            self.raised |= flag;
             self.irq = true;
         }
+    }
+
+    /// The status flags raised since the last call (for the frame log).
+    pub fn take_raised(&mut self) -> u8 {
+        std::mem::take(&mut self.raised)
+    }
+
+    /// The register ports 2 and 3 access (selected through port 0).
+    pub fn selected_register(&self) -> usize {
+        self.ar
     }
 
     // --- CPU interface ----------------------------------------------------------

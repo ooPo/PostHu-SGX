@@ -126,6 +126,11 @@ impl Vce {
         self.rgb[i] = self.colours.get(self.palette[i], self.grayscale());
     }
 
+    /// The colour table address the next colour write goes to.
+    pub fn colour_address(&self) -> u16 {
+        self.addr
+    }
+
     /// Reads register `offset` (the VCE decodes three address lines).
     pub fn read(&mut self, offset: u8) -> u8 {
         match offset & 7 {

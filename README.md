@@ -69,7 +69,9 @@ colours, shown with credit to their authors. The programs themselves are not par
 - **Debugger:** a second window (F12) with the CPU state, a disassembly
   that follows the program counter, breakpoints, stepping by instruction,
   over calls, by scanline or by frame, a memory view of the CPU's address
-  space or VRAM, the VDC registers, the palette, tiles and the sprite table.
+  space or VRAM, the VDC registers, the palette, tiles, the sprite table,
+  and a frame log of every video register write and interrupt with the
+  line and point in the line where it happened.
 - **Compatibility:** in a test collection of 676 unique card images (retail
   games, translations, hacks, prototypes and homebrew), 675 show a picture
   (the other is a test cart that is blank by design), and all 9 test discs
@@ -179,12 +181,22 @@ debugger window:
 | Tab | Switch between the code and memory panes; arrows and Page Up/Down scroll |
 | Home | Code cursor back to the program counter |
 | V | Memory view: CPU addresses or VRAM |
-| T / P / , . | Tiles or sprite table; tile palette; tile page |
+| T / P / , . | Tiles, sprite table or frame log; tile palette; tile page |
+| [ ] / Q | Frame log: page up / down (with Shift: start / end); quiet (hide colour writes and timer interrupts) |
 | 1 / 2 | Which VDC to show (SuperGrafx) |
 | F12 | Close (the game runs on) |
 
 The mouse wheel scrolls the pane under the pointer. Keys pressed in the
 debugger window don't reach the game.
+
+The frame log lists, for the last frame (or the frame so far while
+paused), every VDC register write except VRAM data, VCE and SuperGrafx
+priority writes, VDC flags as they are raised, and interrupts taken. Each
+row gives the scanline, the master cycles into it, `>n` when the change is
+drawn on the next line (it came after the line was sampled; the header
+gives that point), the instruction's address and the change. For example,
+Gradius's title writes BXR before line 116 is drawn and BYR after it, so
+the two land on different lines.
 
 ### Settings and saved files
 

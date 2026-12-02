@@ -21,6 +21,7 @@ pub mod png;
 pub mod psg;
 pub mod rewind;
 pub mod system;
+pub mod trace;
 pub mod vce;
 pub mod vdc;
 pub mod vpc;
