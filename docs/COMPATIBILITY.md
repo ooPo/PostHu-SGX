@@ -7,19 +7,36 @@ Each image runs for 30 seconds with Run and I pressed periodically.
 
 The sweep catches crashes, runaway CPUs and blank screens; it cannot judge
 whether graphics or sound are *correct*. Contact sheets of every image were
-reviewed by eye for obvious corruption.
+reviewed by eye for obvious corruption at milestone 7. Since then,
+`posthu-tool regress` (see the README) shows exactly which images look or
+sound different after each change, and those were reviewed instead.
 
-## Latest result (milestone 7)
+## Latest result (milestone 15, December 2026)
 
 | Result | Count |
 |---|---|
-| Runs, shows a picture | 674 |
-| Blank | 2 (one is expected, see below) |
+| Runs, shows a picture | 675 |
+| Blank | 1 (expected, see below) |
 | Crash / runaway CPU | 0 |
 
-Of the 674, 46 showed an unchanging picture for the last 10 seconds (title
-screens, menus and board games waiting for input) and about 80 were silent
-(almost all homebrew demos without sound).
+Of the 675, 34 showed an unchanging picture for the last 10 seconds (title
+screens, menus and board games waiting for input) and 78 were silent
+(almost all homebrew demos without sound). Against the milestone 7 run:
+Battle Royale (USA) now starts (timer fix below); Busou Keiji - Cyber Cross
+(J) is now silent on its title, because it sets every channel's balance
+to 0, which the PSG manual says mutes the channel (it played at -43 dB
+before); and Meteor Blaster (PD) lost a -74 dB residue the same way.
+
+## Visible changes from accuracy work since milestone 7
+
+| Image | Change | Cause (see `docs/NOTES.md`) |
+|---|---|---|
+| Street Fighter II' (J), Victory Run, R-Type | Split screens no longer jump a line or draw a torn row | Lines sampled 240 master cycles after the horizontal blank. |
+| Fighting Run (J) | Pilot portraits and robots drawn correctly instead of noise | 4-colour sprites (sprite access width 1). |
+| Fantasy Zone, Tricky and others | Frames started with the display off show the sprite backdrop, not half-loaded graphics | VDC burst mode. |
+| Galaga '88 / '90 | A few starfield dots (sprites 57-63) not shown | Sprite search limit for a 28-character display; looks right by eye. |
+| Juuouki (J) | Left half of a 32-pixel enemy shown where it vanished | Sprite fetch limit keeps the left half of a split sprite. |
+| Xevious - Fardraut Saga (J) | Unchanged on purpose | Upper VRAM reads 0, not a mirror; the game relies on it to hide sprites. |
 
 ## CD-ROM² discs
 
@@ -56,6 +73,7 @@ right cards all nine run (one minute, 5 seconds for the whole sweep):
 | Image | Symptom | Notes |
 |---|---|---|
 | Color test (PD) | Reported blank | Correct: it fills the screen with one colour. |
+| Gradius, Salamander, Coryoon | Raster splits may land a line off | They write each split's two scroll registers too far apart for the whole-line renderer; needs mid-line register changes. |
 | Power League II (J) | Field perspective may be one line off | Follows the BYR + 1 rule; needs a hardware comparison. |
 | Energy (J) | Silent, static title for ~30 s | Correct: the game ignores Run until its attract timer runs out. |
 
