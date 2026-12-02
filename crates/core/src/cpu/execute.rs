@@ -512,9 +512,11 @@ impl Cpu {
 
             // Bit tests.
             0x89 => {
-                // 65C02 behaviour: immediate BIT only affects Z.
+                // Unlike the 65C02, immediate BIT also copies bits 7 and 6
+                // into N and V: the HuC6280 software manual gives the same
+                // flags for every BIT addressing mode.
                 let v = self.fetch(bus);
-                self.set_flag(Z, self.a & v == 0);
+                self.bit(v);
             }
             0x24 => {
                 let v = self.load(bus, Zp);
