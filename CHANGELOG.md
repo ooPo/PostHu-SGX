@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-02)
 
 The first release of PostHu-SGX, a PC Engine, TurboGrafx-16, SuperGrafx
 and CD-ROM² emulator.
