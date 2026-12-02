@@ -1,19 +1,32 @@
 # Implementation notes
 
-## HuC6280: open questions
+How the emulator models each part of the hardware, and why. Each table row
+says where the rule comes from:
 
-Behaviour the 65C02 test vectors cannot confirm, implemented from documentation
-or as the most plausible choice. Revisit when test ROMs or game behaviour show
-a difference.
+- **Documented:** from a manual or hardware notes listed in
+  [REFERENCES.md](REFERENCES.md) (Hudson's chip manuals, Charles
+  MacDonald's TurboGrafx-16 and SuperGrafx notes, the Arcade Card notes).
+- **Settled by a game:** the game that breaks under any other rule is named.
+  Where a document and a game disagree, the game wins and both are recorded.
+- **Calibrated:** a value chosen to fit the whole game collection, with
+  how it was measured.
+- **Assumed:** the most plausible choice, still open.
 
-| Area | Current choice | Doubt |
+`posthu-tool regress` (see the README) shows which games look or sound
+different after a change; the counts of changed games below come from it
+or from the scans that preceded it, over a local collection of 676 card
+images and 9 discs.
+
+## HuC6280 CPU
+
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Cycle counts | The table in `cpu/execute.rs`, plus +2 for a taken branch, +3 in T mode, +1 in decimal mode and 6 per byte moved by a block transfer | Checked against every table in the HuC6280 software manual: all match. CSH and CSL (3 cycles) have no table in our copy. |
-| `ST0/ST1/ST2` cycles | 4 + 1 VDC wait cycle at high speed | Total of 5 matches documentation; the split is assumed. |
-| `TMA` with several bits | Reads the lowest selected MPR | Hardware may OR the selected MPRs. Rarely used. |
-| Unused opcodes | 1-byte, 2-cycle NOPs | Not verified per opcode. |
-| VDC/VCE wait | +1 cycle per access to $0000-$07FF of the I/O page, at high speed only | Low-speed behaviour assumed to need no wait. |
-| Block transfers | Interrupts are held off for the whole transfer; the timer catches up afterwards | Matches docs; timer catch-up is an approximation. |
+| `ST0/ST1/ST2` cycles | 4 + 1 VDC wait cycle at high speed | The manual's total of 5; the split is assumed. |
+| `TMA` with several bits | Reads the lowest selected MPR | Assumed: the manual describes one MPR; hardware may OR them. Rarely used. |
+| Unused opcodes | 1-byte, 2-cycle NOPs | Assumed; not verified per opcode. |
+| VDC/VCE wait | +1 cycle per access to $0000-$07FF of the I/O page, at high speed only | Documented for high speed; no wait at low speed is assumed. |
+| Block transfers | Interrupts are held off for the whole transfer; the timer catches up afterwards | Documented; the timer catch-up is an approximation. |
 
 ### Settled by game behaviour
 
@@ -25,9 +38,9 @@ a difference.
 | `BIT #imm` sets N and V from the operand, like the other BIT modes (the 65C02 sets Z only) | The HuC6280 software manual gives the same flags for every BIT mode. Street Fighter II' Champion Edition (and its translation) showed a garbage score bar (`100000000 YL0050000`) with the 65C02 rule, and the homebrew Crash wrong score digits; 14 cards changed in all. Opcode $89 is left out of the 65C02 vector test. |
 | A timer read sees a decrement that happened earlier in the same instruction; a read on the borrow cycle itself returns $7F (the 7-bit wrap) rather than the reload value | Battle Royale waits with reload 0 for `$0C00` to read non-zero. The HuC6280 manual (section 2.7) warns that a read during counting "can become invalid" and should be done twice. |
 
-## Video (VDC / VCE): approximations
+## Video (VDC / VCE)
 
-| Area | Current choice | Doubt / to do |
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Line timing | A line starts at the raster interrupt point (end of the previous line's display). The horizontal blank ends (HDE+1 + HSW+1 + HDS+1) × 8 dots later: vertical blank (VD), SATB DMA and the sprite scan (overflow and sprite 0 collision flags) happen there. The line's registers are sampled and the line drawn 240 master cycles after that (`LINE_SAMPLE_DELAY`) | Whole line drawn at once with the registers at that moment; mid-line changes are not modelled. The 240 is calibrated, not documented (pcetech, the HuC6270 manual and the Hudson tech notes give no position within the line). Raster handlers write BYR and BXR as a pair a few dozen cycles apart, and the pair should land on the same line: Street Fighter II' writes BYR about 340 master cycles after its interrupt and BXR 60 later, so with the line sampled at the end of the blank it drew a torn row under the HUD, and the split jumped a line when the handler started late. Over the whole card collection 240 splits the fewest pairs (25 games at 1% or more of their pairs, against 68 with no delay; none at 10 MHz, including uprough's hardware-tested demos). Above about 245 the English translation of Street Fighter II' splits its pairs; above about 356 Gradius's title text moves up a line. A fixed time fits all three dot clocks better than a fixed number of dots. Konami's Gradius, Salamander and Coryoon write their pairs so far apart that no single point keeps them together. |
 | Vertical window | Display starts VSW+1 + VDS+2 lines after sync; output shows lines 20-259 | Fits the usual settings (VSW=2, VDS=15). Games that start higher are cropped. |
@@ -37,9 +50,8 @@ a difference.
 | Sprite limit | Per line, the VDC searches 64 table entries, or 2 × width + 1 when the display is under 32 characters wide (2 × width with SM 2-3); it fetches 2 × (blank − 2) cells, where blank = HDE + HSW + HDS + 3 characters, (blank − 2) with SM 2 and half that with SM 3, at most 16. Overflow is raised when the fetch limit is passed; a 32-wide sprite with one cell left keeps its left half. The frontend can lift both limits (`sprite_limit = false`); flags still happen as usual | Table from the HuC6270 manual (restrictions on sprite display); the left-half rule from pcetech. Of the 426 games scanned, Galaga '88 and '90 (28 characters wide) lose a few starfield dots made of sprites 57-63 (the result looks right by eye); Yo, Bro, Beyond Shadowgate and R-Type have lines past their fetch limit; Juuouki now shows the left half of a 32-wide enemy it lost before. Not checked against hardware. |
 | Burst mode | If background and sprites are both off when a frame begins, the whole frame shows sprite colour 0 ($100), even if they are turned on during it; turning them off mid-frame shows background colour 0 | HuC6270 manual (burst mode) and pcetech; whether the state is latched at the start of the frame or of the display is pcetech's open question (we take the frame). Every game passes through it while loading; Fantasy Zone no longer shows a half-loaded frame, and Tricky's blank frames take the sprite colour. With a SuperGrafx, a VDC in burst mode passes transparent pixels to the VPC. |
 | Colours | Three tables (`colours.rs`): even RGB (each 3-bit level × 255/7, the core's default and what the tools use), composite (Kitrinx's generator output: the stock console's composite encoder is a non-linear lookup table, not an encoding of the RGB), or a user `.pal` file | Grayscale (VCE control bit 7) in composite uses the generator's conversion with the colour-difference signals at zero: assumed to be what turning the colour off does on the encoder; unverified. RGB and `.pal` grayscale use Rec. 601 luma. |
-| Upper VRAM ($8000-$FFFF) | Reads 0, writes ignored | pcetech says reads mirror the lower 32K words, sometimes corrupted. Scanning the collection, about 30 games read up there (background, sprite patterns, SATB and VRAM DMA sources, CPU reads), but with mirroring only three final frames changed: Xevious - Fardraut Saga, which sets SATB to $8000 on its story screens to hide all sprites, then shows the map at $0000 as garbage sprites; and Victory Run, whose junk bottom road row gains more stray pixels. Reading 0 (or $FFFF) keeps every sprite off-screen, so 0 stays. |
+| Upper VRAM ($8000-$FFFF) | Reads 0, writes ignored | pcetech says reads mirror the lower 32K words, sometimes corrupted. Scanning the collection, about 30 games read up there (background, sprite patterns, SATB and VRAM DMA sources, CPU reads), but with mirroring only three final frames changed (Xevious and both Victory Run releases): Xevious - Fardraut Saga, which sets SATB to $8000 on its story screens to hide all sprites, then shows the map at $0000 as garbage sprites; and Victory Run, whose junk bottom road row gains more stray pixels. Reading 0 (or $FFFF) keeps every sprite off-screen, so 0 stays. |
 | Access widths (MWR bits 0-3) | Take effect at the start of the vertical blank. Sprite width 1 (bits 2-3 = 01) fetches two planes, chosen by bit 0 of the sprite's pattern word, giving 4-colour sprites. The 4-colour background (VRAM width 3) and CG mode (bit 7) are not implemented | From the HuC6270 manual. Fighting Run uses the 2-plane sprites for most of the game: its pilot portraits and robots were noise before. Over the 426 games scanned, no game uses VRAM width 3 or CG mode; only Ys I & II and Fighting Run change these bits during the display. |
-| Region | `(USA)`/`(U)` in the file name selects TurboGrafx-16; else Japan | US cards lock out on a Japanese console. A CLI override is still to come. |
 
 ### Settled by game behaviour
 
@@ -52,7 +64,7 @@ a difference.
 
 ## SuperGrafx (VPC)
 
-| Area | Current choice | Doubt |
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Region registers | $08: bits 0-3 inside both windows, 4-7 window 2 only; $09: bits 0-3 window 1 only, 4-7 outside both | Consistent with the games: Ghouls 'n Ghosts covers the screen with window 2 and shows both VDCs in "window 2 only". |
 | Priority modes | Each VDC resolves its own priority and passes one pixel plus a sprite flag; VDC1's pixel wins unless transparent, except mode 1 (a VDC2 sprite beats a VDC1 background pixel) and mode 2 (a VDC2 background pixel beats a VDC1 sprite, cutting the sprite's shape out of VDC1's background). Mode 3 acts as 0 | The single-pixel model is from sgxtech (Charles MacDonald, tested on a SuperGrafx), which gives modes 1 and 2 the other way round; under its numbering 1941, Aldynes, Darius Plus and Madou King Granzort (all mode 1) lose their player sprites, so we keep the game-checked numbering. The change from a six-layer order left all seven games' screenshots identical. Mode 2 is used by none of them. |
@@ -89,9 +101,9 @@ pregap is among them, otherwise the pregap plays as silence. Audio is stored
 big-endian and swapped on reading. The local-disc test checks that each CHD
 in `cdroms/` gives the same track table and the same bytes as its cue sheet.
 
-### Approximations
+### Drive and audio
 
-| Area | Current choice | Doubt |
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Seek time | 20 ms plus up to 0.5 s in proportion to the distance; then 1/75 s per sector | Real drives vary; no game seen depends on it yet. |
 | `$D8` byte 1 bit 0 | Play at once; clear = seek and pause | From documentation. |
@@ -111,17 +123,17 @@ shift/rotate register at $1AE0-$1AE5, and ID $10/$51 at $1AFE/$1AFF;
 register layout in `arcade.rs`. Attached for CD games by default (setting
 `arcade_card`, `POSTHU_ARCADE=0` in the tools to leave it out).
 
-| Area | Current choice | Doubt |
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Base wrap | Base is 24 bits, addresses masked to 21 | Upper base bits may not be stored. |
-| Shift amounts | Low nibble, 8-15 meaning right by 16 − n | From memory of the docs; only Garou checked. |
+| Shift amounts | Low nibble as a signed amount: 1-7 shift left, 8-15 right by 16 − n; the high nibble is kept and reads back | From AC_Regs_WIP; Garou Densetsu Special uses it. |
 | Offset add modes | Register A always adds the offset to the base; control bits 5-6 also add it when the offset's low (1) or high (2) byte is written; 3 adds nothing on those writes | Register A and modes 1/2 as in the AC_Regs_WIP notes (author not named in our copy). That document tentatively has mode 3 add on both bytes, but Garou Densetsu Special sets mode 3, adds through register A and then clears the offset high byte first; with "both" the extra add breaks its graphics and the fight never loads. |
 | Signed values | Control bit 3 sign-extends the offset and bit 2 the increment when either is added to the 24-bit base | From AC_Regs_WIP; the increment's sign was ignored before. |
 | `$1AEC-$1AED` | Read 0 | From AC_Regs_WIP. |
 
-## Audio (PSG): approximations
+## Audio (PSG)
 
-| Area | Current choice | Doubt |
+| Area | Current choice | Source and doubts |
 |---|---|---|
 | Volume curve | 1.5 dB per channel-volume step, 3 dB per main/balance step. Silent when the main, channel or balance volume is 0, or when (F − main) + (F − top four bits of the channel volume) + (F − balance) reaches 15 (45 dB) | The silence rule and step sizes are from the HuC6280 PSG manual (2.3, Amplitude Level Control); its "about" 1.5/3 dB steps are taken as exact. |
 | Noise | 15-bit LFSR; period (31 − freq) × 64 PSG clocks (32 at freq 31) | The rate is the PSG manual's (master / (2 × 32 × 2 × NF), NF the complement of the frequency); frequency 31 is undefined there. The polynomial is not documented. |
@@ -133,8 +145,8 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 
 ## Input
 
-- A single pad by default; `POSTHU_MULTITAP=1` attaches a five-player multitap
-  (frontend and tools). Early games read the pad without pulsing CLR, which
+- A single pad by default; the `multitap` setting (`POSTHU_MULTITAP=1` in
+  the tools) attaches a five-player multitap. Early games read the pad without pulsing CLR, which
   walks a multitap one port per frame; Youkai Douchuuki then reads past the
   fifth port and resets.
 - Past the fifth pad the multitap returns 0 on the data lines (assumed).
@@ -158,9 +170,11 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 
 ## Cards
 
-- Region: a `(USA)`/`(U)` or `(Japan)`/`(J)` file name tag wins; otherwise the
-  boot bank is scanned for the region check (`LDA $1000 / AND #$40` then `BEQ`
-  = US card, `BNE` = Japanese card); default Japan.
+- Region: the `region` setting (auto / japan / usa) can force it. On auto,
+  a `(USA)`/`(U)` or `(Japan)`/`(J)` file name tag wins; otherwise the boot
+  bank is scanned for the region check (`LDA $1000 / AND #$40` then `BEQ`
+  = US card, `BNE` = Japanese card); default Japan. US cards lock out on a
+  Japanese console.
 - Street Fighter II' (2.5 MiB): writes to $1FF0-$1FF3 of bank 0 select the
   512 KiB page at $40-$7F.
 - Populous (by CRC): 32 KiB RAM at banks $40-$43.
@@ -176,7 +190,9 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 serialised with bincode. The card ROM, the frame's pixels and scratch
 buffers are not stored; derived tables (RGB palette, volume table, bank map)
 are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
-struct changes. `posthu-tool statecheck` verifies that a restored machine runs
+struct changes: bincode stores fields by position without names, so
+`#[serde(default)]` cannot keep older states loadable, and a state from
+another layout must be refused rather than misread (now version 3). `posthu-tool statecheck` verifies that a restored machine runs
 identically to the original.
 
 ### Rewind
@@ -193,13 +209,17 @@ costs 0.6-1.9 ms per frame.
 
 ## Known game issues
 
+See also [COMPATIBILITY.md](COMPATIBILITY.md).
+
 | Game | Symptom | Notes |
 |---|---|---|
 | Power League II (J) | Field perspective shifted by one line compared with milestone 2 | Follows the BYR + 1 rule above; needs a hardware comparison. |
+| Gradius, Salamander, Coryoon | Raster splits may land a line off | They write each split's BYR and BXR too far apart for one sampling point (see Line timing); needs mid-line register changes. |
 
 ## Test vectors
 
-`cpu::vector_tests` runs 209 opcodes × 1000 SingleStepTests Rockwell 65C02
+`cpu::vector_tests` runs 204 opcodes × 1000 SingleStepTests Rockwell 65C02
 vectors; all pass. Excluded: the HuC6280-only opcodes, BRK (different
-vector) and opcodes that are unused on the HuC6280. P bits 4 and 5 are not
+vector), opcodes that are unused on the HuC6280, and those whose flags
+differ on it (TSB, TRB, `BIT #imm`). P bits 4 and 5 are not
 compared (B is not a real bit; bit 5 is T on the HuC6280).

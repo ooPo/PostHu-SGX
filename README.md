@@ -9,11 +9,13 @@ written in Rust from public hardware documentation, with a small, portable
 emulation core, an SDL3 desktop app and a set of command-line tools for
 testing and debugging.
 
-The aim is accuracy you can check. The CPU is validated against 209,000
-instruction test vectors; hardware details that the documentation leaves
-open are recorded along with the game whose behaviour settled them; and a
-sweep tool runs an entire card and CD collection headless and reports what
-works.
+The aim is accuracy you can check. The CPU is validated against 204,000
+instruction test vectors and its cycle counts against the HuC6280 manual;
+every hardware rule is recorded with where it comes from (a manual, the
+game whose behaviour settled it, or a calibration over the whole library);
+a sweep tool runs an entire card and CD collection headless and reports
+what works; and a regression check shows exactly which games look or sound
+different after each change.
 
 <table>
   <tr>
@@ -38,10 +40,11 @@ colours, shown with credit to their authors. The programs themselves are not par
   priority mixer and its windows, 32 KiB RAM).
 - **HuC6280 CPU:** the full instruction set, including block transfers, the
   `T` flag, the MMU, timer and interrupt controller, with cycle timing and
-  video-chip wait states. Passes 209,000 65C02 test vectors plus its own
+  video-chip wait states. Passes 204,000 65C02 test vectors plus its own
   HuC6280 tests.
-- **Video:** tiled backgrounds with scrolling, 64 sprites in all sizes,
-  priorities and the per-line limit, mid-frame raster effects, VRAM and
+- **Video:** tiled backgrounds with scrolling, 64 sprites in all sizes
+  (and the 4-colour sprite mode), priorities and the per-line sprite limits
+  the chip's timing sets, per-line raster effects, burst mode, VRAM and
   sprite-table DMA, and all three pixel clocks (256, 341 and 512 wide).
 - **Sound:** the six-channel wavetable PSG with direct sample playback
   (DDA), noise and LFO, resampled to 48 kHz. The audio clock paces the
@@ -67,8 +70,9 @@ colours, shown with credit to their authors. The programs themselves are not par
   over calls, by scanline or by frame, a memory view of the CPU's address
   space or VRAM, the VDC registers, the palette, tiles and the sprite table.
 - **Compatibility:** in a test collection of 676 unique card images (retail
-  games, translations, hacks, prototypes and homebrew), 674 run. See
-  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+  games, translations, hacks, prototypes and homebrew), 675 show a picture
+  (the other is a test cart that is blank by design), and all 9 test discs
+  run. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Tools:** headless runner, instruction tracer with beam position,
   disassembler, VRAM, palette and sprite dumps, audio recorder, save-state
   verifier, the compatibility sweep with contact sheets, and a regression
@@ -219,6 +223,7 @@ cargo run -p posthu-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, 
 cargo run -p posthu-tools -- statecheck game.pce 2400   # save/load a state, check runs match
 cargo run -p posthu-tools -- rewindcheck game.pce 3600  # rewind buffer: cost, and exact stepping back
 cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep (cards and discs)
+cargo run --release -p posthu-tools -- regress record|check ...    # regression check, see below
 cargo run -p posthu-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
 cargo run -p posthu-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
 cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
@@ -266,9 +271,9 @@ about 5 minutes and 25 MB.
 | File | Contents |
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | Milestones and ground rules |
-| [docs/NOTES.md](docs/NOTES.md) | Hardware behaviour: what is settled (and by which game), what is approximated |
-| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Sweep results and known issues |
-| [docs/REFERENCES.md](docs/REFERENCES.md) | Documentation the emulator is written from |
+| [docs/NOTES.md](docs/NOTES.md) | How each part of the hardware is modelled, and the source of each rule: a manual, a game, a calibration or an assumption |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Sweep results, visible changes and known issues |
+| [docs/REFERENCES.md](docs/REFERENCES.md) | Documentation the emulator is written from (titles only; copies are kept outside git) |
 
 ## Layout
 
