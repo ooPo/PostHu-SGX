@@ -95,7 +95,7 @@ in `cdroms/` gives the same track table and the same bytes as its cue sheet.
 | `$D8` byte 1 bit 0 | Play at once; clear = seek and pause | From documentation. |
 | `$D9` modes | 0 stop, 1 repeat, 2 and 3 play once | Mode 2 may also signal the end on hardware. |
 | Sub-channel Q status | 0 playing, 2 paused, 3 stopped | From documentation. |
-| ADPCM half / end | Half while the remaining length is below $8000; end when it reaches 0 (stopping if $180D bit 6) | Exact conditions unverified; no game seen playing ADPCM yet. |
+| ADPCM half / end | Half ($1803 bit 2) while the remaining length is below $8000; end ($180C bit 0, $1803 bit 3) when it reaches 0, stopping if $180D bit 6 | The Hu7 BIOS manual's AD_STAT reports "more / less than a half buffer of data left" (half of the 64 KiB buffer, not of the sample), and the System Card's AD_STAT reads exactly $180C bit 0 (stopped), $1803 bit 2 (half) and $180C bit 3 or $180D bit 5 (busy); pcetech's "$180C bit 1 = halted" does not match that code. AD_PLAY always writes $60 (play, stop at the end) and keeps its repeat mode in RAM, so repeating is the BIOS's job. Beyond Shadowgate, Garou Densetsu Special and both Ys I & II discs play samples that start, run their full length and end. |
 | Fader ($180F) | Bit 3 starts a fade (bit 2: 2.5 s, else 6 s) of CD audio, or of ADPCM with bit 1 | From documentation. |
 | Mix levels | CD audio and ADPCM at half scale beside the PSG | By ear on real hardware; not measured. |
 | Errors | Reading past the disc gives status $02 | Sense data is all zero. |
