@@ -22,6 +22,22 @@ use std::sync::Arc;
 
 /// Master clock cycles per scanline and scanlines per frame (NTSC).
 pub const MASTER_PER_LINE: u32 = 1365;
+
+/// Master cycles past the end of the horizontal blank (as the VDC registers
+/// set it) at which a line's scroll, control and colour registers are
+/// sampled and the line drawn. A CPU write counts as before it if its
+/// instruction starts before it.
+///
+/// Calibrated on raster-interrupt handlers that change the scroll for the
+/// next line. Street Fighter II' writes BYR 113 CPU cycles (339 master
+/// cycles) into its handler, plus whatever the interrupted instruction
+/// adds, and Victory Run's sky split is as tight; both are steady on
+/// hardware, but with the line sampled right at the end of the blank
+/// (352 master cycles after the interrupt at 5 MHz) about one write in ten
+/// missed it and the split jumped a line. This is the least delay that
+/// catches the handlers' normal jitter; writes delayed further, by the
+/// sound timer's interrupt or a block transfer, still miss.
+pub const LINE_SAMPLE_DELAY: u32 = 12;
 /// Where the output frame's left edge falls, in master cycles from the
 /// fixed reference that a line's display start delay (HDS) counts from. The
 /// frame is 1024 master cycles wide at every dot clock (256 / 341 / 512
@@ -382,8 +398,8 @@ impl System {
         self.line
     }
 
-    /// Master cycles into the current scanline, and the point at which its
-    /// display starts (and the line is drawn).
+    /// Master cycles into the current scanline, and the point at which the
+    /// line is drawn (see [`LINE_SAMPLE_DELAY`]).
     pub fn line_position(&self) -> (u32, u32) {
         (self.line_pos, self.draw_at)
     }
@@ -569,7 +585,8 @@ impl System {
             s.vdc2.begin_line(line);
         }
         let dot = self.bus.vce.dot_clock().master_per_dot();
-        self.draw_at = (self.bus.vdc.hblank_dots() * dot).min(MASTER_PER_LINE - 1);
+        self.draw_at =
+            (self.bus.vdc.hblank_dots() * dot + LINE_SAMPLE_DELAY).min(MASTER_PER_LINE - 1);
     }
 
     /// Moves the beam forward by `master` cycles: each line's picture is drawn
