@@ -15,10 +15,10 @@
 //! A table can also be read from a `.pal` file (512 RGB triples, the
 //! format the generator writes).
 //!
-//! Any table can be shown as on a Japanese TV ([`Colours::with_d93_white`]):
-//! these were set to a 9300 K white (9300 K + 27 MPCD, x 0.281, y 0.311),
-//! bluer than the 6500 K (D65) white of sRGB monitors, and Japanese games
-//! were drawn on them.
+//! Any table can also be shown as a Japanese TV showed it
+//! ([`Colours::as_japanese_tv`]): those sets had their own phosphors (P22,
+//! as given in ARIB TR-B9) and a bluer white, near 9300 K, and Japanese
+//! games were drawn on them.
 
 /// The screen colour for each of the 512 GRB values, in colour and with
 /// the colour signal off (VCE control bit 7).
@@ -85,21 +85,22 @@ impl Colours {
         }
     }
 
-    /// The same colours as a TV with a 9300 K white shows them on an sRGB
-    /// monitor. Each colour is taken to linear light, given the per-channel
-    /// gains that move the white from D65 to the 9300 K white (the
-    /// primaries stay sRGB's), and encoded again. There is no chromatic
-    /// adaptation: the point is to show the bluer white the TV gave off.
-    /// The gains are scaled so the largest (blue) is 1, so white is as
-    /// bright as the monitor allows and everything is darker than at D65.
-    pub fn with_d93_white(&self) -> Self {
-        let gains = white_gains(0.281, 0.311);
+    /// The same colours as a Japanese TV with its white set to `kelvin`
+    /// showed them, on an sRGB monitor. Each colour is taken to linear
+    /// light and treated as the drive of a TV with Japanese P22 phosphors,
+    /// which shifts hues a little (reds towards orange, greens towards
+    /// yellow); then each channel is scaled so white becomes the CIE
+    /// daylight colour at `kelvin`, with the largest gain 1. At 6500 K
+    /// only the phosphors change; higher whites add the TV's cooler cast
+    /// and make the picture a little darker. Colours the monitor cannot
+    /// show are clipped.
+    pub fn as_japanese_tv(&self, kelvin: u32) -> Self {
+        let m = japanese_tv_matrix(f64::from(kelvin));
         let convert = |c: u32| {
-            let channel = |shift: u32, gain: f64| {
-                let v = f64::from(c >> shift & 0xFF) / 255.0;
-                (srgb_encode(srgb_decode(v) * gain) * 255.0).round() as u32
-            };
-            channel(16, gains[0]) << 16 | channel(8, gains[1]) << 8 | channel(0, gains[2])
+            let linear = [16, 8, 0].map(|shift| srgb_decode(f64::from(c >> shift & 0xFF) / 255.0));
+            let out = m.map(|row| row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]);
+            let byte = |v: f64| (srgb_encode(v.clamp(0.0, 1.0)) * 255.0).round() as u32;
+            byte(out[0]) << 16 | byte(out[1]) << 8 | byte(out[2])
         };
         Self {
             colour: self.colour.map(convert),
@@ -119,18 +120,67 @@ impl Colours {
     }
 }
 
-/// Linear sRGB gains that give white the chromaticity (x, y), scaled so
-/// the largest is 1.
-fn white_gains(x: f64, y: f64) -> [f64; 3] {
-    // XYZ of the white at Y = 1, then the sRGB (D65) XYZ-to-linear matrix.
-    let (cx, cy, cz) = (x / y, 1.0, (1.0 - x - y) / y);
-    let rgb = [
-        3.2406 * cx - 1.5372 * cy - 0.4986 * cz,
-        -0.9689 * cx + 1.8758 * cy + 0.0415 * cz,
-        0.0557 * cx - 0.2040 * cy + 1.0570 * cz,
-    ];
-    let max = rgb.iter().copied().fold(0.0, f64::max);
-    rgb.map(|v| v / max)
+type Matrix = [[f64; 3]; 3];
+
+/// Chromaticities (x, y) of the Japanese P22 phosphors (red, green, blue),
+/// as given in ARIB TR-B9.
+const P22_JAPAN: [(f64, f64); 3] = [(0.625, 0.350), (0.280, 0.605), (0.152, 0.062)];
+/// sRGB (BT.709) primaries and the D65 white.
+const SRGB: [(f64, f64); 3] = [(0.640, 0.330), (0.300, 0.600), (0.150, 0.060)];
+const D65: (f64, f64) = (0.3127, 0.3290);
+/// Linear sRGB to linear sRGB, through a Japanese TV with its white at
+/// `kelvin`.
+fn japanese_tv_matrix(kelvin: f64) -> Matrix {
+    let xyz_to_srgb = invert(rgb_to_xyz(SRGB, D65));
+    // The phosphors, with the TV's white at D65.
+    let phosphors = mul(xyz_to_srgb, rgb_to_xyz(P22_JAPAN, D65));
+    // Then the TV's white: per-channel gains, the largest 1.
+    let white = mul_vec(xyz_to_srgb, xyz(daylight(kelvin)));
+    let max = white.iter().copied().fold(0.0, f64::max);
+    std::array::from_fn(|r| phosphors[r].map(|v| v * white[r] / max))
+}
+
+/// The CIE daylight chromaticity at a colour temperature (CIE 15; the
+/// temperature is rescaled for the revised c2, so 6500 gives D65).
+fn daylight(kelvin: f64) -> (f64, f64) {
+    let t = kelvin * 1.4388 / 1.4380;
+    let x = if t <= 7000.0 {
+        -4.6070e9 / t.powi(3) + 2.9678e6 / t.powi(2) + 0.09911e3 / t + 0.244063
+    } else {
+        -2.0064e9 / t.powi(3) + 1.9018e6 / t.powi(2) + 0.24748e3 / t + 0.237040
+    };
+    (x, -3.0 * x * x + 2.870 * x - 0.275)
+}
+
+/// XYZ (Y = 1) of a chromaticity.
+fn xyz((x, y): (f64, f64)) -> [f64; 3] {
+    [x / y, 1.0, (1.0 - x - y) / y]
+}
+
+/// The RGB-to-XYZ matrix of a set of primaries with the given white.
+fn rgb_to_xyz(primaries: [(f64, f64); 3], white: (f64, f64)) -> Matrix {
+    let p = primaries.map(xyz);
+    let columns: Matrix = std::array::from_fn(|r| std::array::from_fn(|c| p[c][r]));
+    let s = mul_vec(invert(columns), xyz(white));
+    std::array::from_fn(|r| std::array::from_fn(|c| columns[r][c] * s[c]))
+}
+
+fn mul(a: Matrix, b: Matrix) -> Matrix {
+    std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()))
+}
+
+fn mul_vec(a: Matrix, v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| (0..3).map(|k| a[r][k] * v[k]).sum())
+}
+
+fn invert(m: Matrix) -> Matrix {
+    let cof = |r: usize, c: usize| {
+        let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
+        let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
+        m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]
+    };
+    let det: f64 = (0..3).map(|c| m[0][c] * cof(0, c)).sum();
+    std::array::from_fn(|r| std::array::from_fn(|c| cof(c, r) / det))
 }
 
 fn srgb_decode(v: f64) -> f64 {
@@ -287,18 +337,41 @@ mod tests {
     }
 
     #[test]
-    fn d93_white_is_bluer_and_keeps_black() {
-        let c = Colours::rgb().with_d93_white();
+    fn daylight_at_6500_is_d65() {
+        let (x, y) = daylight(6500.0);
+        assert!(
+            (x - D65.0).abs() < 1e-3 && (y - D65.1).abs() < 1e-3,
+            "{x} {y}"
+        );
+        let (x, y) = daylight(9300.0);
+        assert!(
+            (x - 0.2831).abs() < 2e-3 && (y - 0.2971).abs() < 2e-3,
+            "{x} {y}"
+        );
+    }
+
+    #[test]
+    fn japanese_tv_phosphors_then_white() {
+        // At 6500 K white stays white; only the phosphors shift colours.
+        let c = Colours::rgb().as_japanese_tv(6500);
         assert_eq!(c.get(0x000, false), 0x000000);
-        let white = c.get(0x1FF, false);
-        let (r, g, b) = (white >> 16, white >> 8 & 0xFF, white & 0xFF);
-        assert_eq!(b, 0xFF);
-        assert!(r < g && g < b, "{white:06X}");
-        // D65 white gains are all 1.
-        let d65 = white_gains(0.3127, 0.3290);
-        assert!(d65.iter().all(|g| (g - 1.0).abs() < 1e-3), "{d65:?}");
-        // Grays (colour signal off) shift the same way.
-        assert_eq!(c.get(0x1FF, true), white);
+        assert_eq!(c.get(0x1FF, false), 0xFFFFFF);
+        let red = c.get(0x038, false);
+        assert!(red >> 8 & 0xFF > 0, "red gains some green: {red:06X}");
+        // Higher whites are bluer, with blue kept at full.
+        let mut last_red = 0x100;
+        for kelvin in [7500, 8500, 9300] {
+            let white = Colours::rgb().as_japanese_tv(kelvin).get(0x1FF, false);
+            let (r, g, b) = (white >> 16, white >> 8 & 0xFF, white & 0xFF);
+            assert!(
+                b == 0xFF && r < g && g < b && r < last_red,
+                "{kelvin}: {white:06X}"
+            );
+            last_red = r;
+        }
+        // Grays (colour signal off) get the same white.
+        let c = Colours::rgb().as_japanese_tv(9300);
+        assert_eq!(c.get(0x1FF, true), c.get(0x1FF, false));
     }
 
     #[test]

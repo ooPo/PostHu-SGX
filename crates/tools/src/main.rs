@@ -80,7 +80,8 @@ fn load_system(path: &Path) -> Result<System, String> {
 /// that support them); CD games
 /// get an Arcade Card unless `POSTHU_ARCADE=0`. `POSTHU_COLOURS` picks the
 /// colours of images written: `rgb` (the default), `composite`, or a `.pal`
-/// file; `POSTHU_WHITE_POINT=d93` shows them as a 9300 K Japanese TV would.
+/// file; `POSTHU_JAPANESE_TV=<kelvin>` (such as 8500) shows them as a
+/// Japanese TV with that white did.
 fn configure(mut system: System, path: &Path) -> System {
     let colours = match std::env::var("POSTHU_COLOURS").as_deref() {
         Err(_) | Ok("rgb") => Colours::rgb(),
@@ -93,9 +94,13 @@ fn configure(mut system: System, path: &Path) -> System {
                 Colours::rgb()
             }),
     };
-    let colours = match std::env::var("POSTHU_WHITE_POINT").as_deref() {
-        Ok("d93" | "9300") => colours.with_d93_white(),
-        _ => colours,
+    let colours = match std::env::var("POSTHU_JAPANESE_TV").map(|v| v.parse::<u32>()) {
+        Ok(Ok(kelvin)) if (4000..=25000).contains(&kelvin) => colours.as_japanese_tv(kelvin),
+        Ok(_) => {
+            eprintln!("POSTHU_JAPANESE_TV: a white in kelvin, 4000-25000; ignored");
+            colours
+        }
+        Err(_) => colours,
     };
     system.set_colours(Arc::new(colours));
     match std::env::var("POSTHU_SIX_BUTTON").as_deref() {

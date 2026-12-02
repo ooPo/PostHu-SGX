@@ -27,8 +27,8 @@ mod input;
 mod menu;
 
 use config::{
-    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings,
-    SixButtonSetting, WhitePoint,
+    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, JAPANESE_TV_WHITES, RegionSetting,
+    Scale, Settings, SixButtonSetting,
 };
 use debugger::Debugger;
 use font::{Font, Surface};
@@ -562,9 +562,9 @@ impl App {
                 })
             }
         };
-        let colours = match self.settings.white_point {
-            WhitePoint::D65 => colours,
-            WhitePoint::D93 => colours.with_d93_white(),
+        let colours = match self.settings.japanese_tv {
+            None => colours,
+            Some(kelvin) => colours.as_japanese_tv(kelvin),
         };
         self.colours = Arc::new(colours);
         if let Some(s) = session {
@@ -736,15 +736,20 @@ impl App {
                 self.load_colours(session);
                 note.into()
             }
-            Opt::WhitePoint => {
-                s.white_point = match s.white_point {
-                    WhitePoint::D65 => WhitePoint::D93,
-                    WhitePoint::D93 => WhitePoint::D65,
+            Opt::JapaneseTv => {
+                // Off, then each white in turn, then off again.
+                s.japanese_tv = match s.japanese_tv {
+                    None => Some(JAPANESE_TV_WHITES[0]),
+                    Some(k) => JAPANESE_TV_WHITES
+                        .iter()
+                        .position(|&w| w == k)
+                        .and_then(|i| JAPANESE_TV_WHITES.get(i + 1))
+                        .copied(),
                 };
                 self.load_colours(session);
-                match self.settings.white_point {
-                    WhitePoint::D65 => "white point: 6500 K".into(),
-                    WhitePoint::D93 => "white point: 9300 K".into(),
+                match self.settings.japanese_tv {
+                    None => "Japanese TV colours: off".into(),
+                    Some(k) => format!("Japanese TV colours: {k} K"),
                 }
             }
             Opt::SpriteLimit => {

@@ -6,7 +6,6 @@
 
 use crate::config::{
     Aspect, ColourSetting, Filter, PAD_BUTTONS, RegionSetting, Scale, Settings, SixButtonSetting,
-    WhitePoint,
 };
 use crate::font::{ADVANCE, Font, GLYPH_H, Surface, text_width};
 use std::path::PathBuf;
@@ -30,7 +29,7 @@ pub enum Opt {
     Aspect,
     Filter,
     Colours,
-    WhitePoint,
+    JapaneseTv,
     SpriteLimit,
     SixButton,
     Multitap,
@@ -198,12 +197,9 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 Action::Toggle(Opt::Colours),
             ),
             item(
-                "White point",
-                match s.white_point {
-                    WhitePoint::D65 => "6500 K (monitor)",
-                    WhitePoint::D93 => "9300 K (Japanese TV)",
-                },
-                Action::Toggle(Opt::WhitePoint),
+                "Japanese TV",
+                s.japanese_tv.map_or("off".into(), |k| format!("{k} K")),
+                Action::Toggle(Opt::JapaneseTv),
             ),
             item(
                 "Palette file",

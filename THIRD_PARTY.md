@@ -3,6 +3,12 @@
 PostHu-SGX is BSD 3-Clause licensed (see [LICENSE](LICENSE)). It includes
 the following material from other projects, under their own licences.
 
+## Japanese phosphor chromaticities
+
+`crates/core/src/colours.rs` uses the chromaticities of the Japanese P22
+phosphors given in ARIB TR-B9 (six numbers, measured facts), as collected in
+Dogway's grade shader. No code from the shader is included.
+
 ## Composite colour table
 
 `crates/core/src/colours.rs` contains the colour table written by Kitrinx's

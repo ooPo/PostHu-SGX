@@ -88,9 +88,11 @@ filter = nearest
 colours = composite
 # palette_file = palettes/my-palette.pal
 
-# White point: d65 (as on a computer monitor) or d93 (as on a Japanese TV,
-# set to 9300 K: bluer whites, which Japanese games were drawn for).
-white_point = d65
+# Show colours as a Japanese TV did: off, or the TV's white in kelvin (6500,
+# 7500, 8500 or 9300). The TV's phosphors shift hues a little; whites above
+# 6500 add its cooler cast. Japanese sets were set to 9300 K; 8500 K is
+# closer to how they measured in practice.
+japanese_tv = off
 
 # The hardware shows at most 16 sprites (in 16-pixel cells) on a line and
 # drops the rest, which makes busy scenes flicker. Off draws them all; the
@@ -185,14 +187,9 @@ pub enum ColourSetting {
     File,
 }
 
-/// The TV white the colours are shown as (see `Colours::with_d93_white`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WhitePoint {
-    /// The monitor's own white: sRGB, 6500 K.
-    D65,
-    /// A Japanese TV's 9300 K white.
-    D93,
-}
+/// The whites, in kelvin, the Japanese TV setting offers (see
+/// `Colours::as_japanese_tv`).
+pub const JAPANESE_TV_WHITES: [u32; 4] = [6500, 7500, 8500, 9300];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SixButtonSetting {
@@ -216,7 +213,8 @@ pub struct Settings {
     pub filter: Filter,
     pub colours: ColourSetting,
     pub palette_file: Option<PathBuf>,
-    pub white_point: WhitePoint,
+    /// Show colours as a Japanese TV with this white (kelvin) did.
+    pub japanese_tv: Option<u32>,
     pub sprite_limit: bool,
     pub region: RegionSetting,
     pub multitap: bool,
@@ -240,7 +238,7 @@ impl Default for Settings {
             filter: Filter::Nearest,
             colours: ColourSetting::Composite,
             palette_file: None,
-            white_point: WhitePoint::D65,
+            japanese_tv: None,
             sprite_limit: true,
             region: RegionSetting::Auto,
             multitap: false,
@@ -352,16 +350,18 @@ impl Settings {
                     ],
                 )
                 .map(|x| s.colours = x),
-                "white_point" => pick(
-                    v,
-                    &[
-                        ("d65", WhitePoint::D65),
-                        ("6500", WhitePoint::D65),
-                        ("d93", WhitePoint::D93),
-                        ("9300", WhitePoint::D93),
-                    ],
-                )
-                .map(|x| s.white_point = x),
+                "japanese_tv" => match v {
+                    "off" | "false" => {
+                        s.japanese_tv = None;
+                        Some(())
+                    }
+                    k => k
+                        .trim_end_matches('k')
+                        .parse()
+                        .ok()
+                        .filter(|k| JAPANESE_TV_WHITES.contains(k))
+                        .map(|k| s.japanese_tv = Some(k)),
+                },
                 "palette_file" => {
                     s.palette_file = Some(PathBuf::from(raw_value));
                     Some(())
@@ -443,12 +443,8 @@ impl Settings {
                 .into(),
             ),
             (
-                "white_point".into(),
-                match self.white_point {
-                    WhitePoint::D65 => "d65",
-                    WhitePoint::D93 => "d93",
-                }
-                .into(),
+                "japanese_tv".into(),
+                self.japanese_tv.map_or("off".into(), |k| k.to_string()),
             ),
             ("sprite_limit".into(), on(self.sprite_limit)),
             (
