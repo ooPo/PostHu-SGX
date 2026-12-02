@@ -59,6 +59,10 @@ authors. The programs themselves are not part of this repository.</sub>
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
   (scanlines, RGB mask and glow) filtering.
+- **Debugger:** a second window (F12) with the CPU state, a disassembly
+  that follows the program counter, breakpoints, stepping by instruction,
+  over calls, by scanline or by frame, a memory view of the CPU's address
+  space or VRAM, the VDC registers, the palette, tiles and the sprite table.
 - **Compatibility:** in a test collection of 676 unique card images (retail
   games, translations, hacks, prototypes and homebrew), 674 run. See
   [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
@@ -135,11 +139,35 @@ Default controls (change them under Controls in the menu):
 | F2 | Screenshot |
 | F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / TV), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
+| F12 | Debugger window |
 | F1 | Show a short key reminder |
 | Esc | Menu |
 
 Drop a file on the window to load it. Quit from the menu, with Cmd+Q, or
 by closing the window.
+
+### Debugger
+
+F12 (or Debugger in the menu) opens the debugger in its own window; the game
+keeps running until it stops at a breakpoint or you pause it. In the
+debugger window:
+
+| Key | Action |
+|---|---|
+| Space | Run / pause |
+| S / O | Step one instruction / step over a subroutine call (JSR, BSR) |
+| L / F | Run to the next scanline / to the end of the frame |
+| B | Toggle a breakpoint at the code cursor (or click a line's left edge) |
+| G | Go to an address (type it in hex, then Enter) in the code or memory pane |
+| Tab | Switch between the code and memory panes; arrows and Page Up/Down scroll |
+| Home | Code cursor back to the program counter |
+| V | Memory view: CPU addresses or VRAM |
+| T / P / , . | Tiles or sprite table; tile palette; tile page |
+| 1 / 2 | Which VDC to show (SuperGrafx) |
+| F12 | Close (the game runs on) |
+
+The mouse wheel scrolls the pane under the pointer. Keys pressed in the
+debugger window don't reach the game.
 
 ### Settings and saved files
 

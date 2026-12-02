@@ -490,6 +490,24 @@ impl System {
         while !self.step_instruction() {}
     }
 
+    /// Emulates until the current frame is complete, or until `stop` says
+    /// so before an instruction (or interrupt entry) runs: for breakpoints.
+    /// Returns true if it stopped early. `stop` is not asked before the
+    /// first instruction, so a run can leave a breakpoint it stopped at.
+    pub fn run_frame_until(&mut self, mut stop: impl FnMut(&Cpu) -> bool) -> bool {
+        if self.step_instruction() {
+            return false;
+        }
+        loop {
+            if stop(&self.cpu) {
+                return true;
+            }
+            if self.step_instruction() {
+                return false;
+            }
+        }
+    }
+
     fn begin_frame(&mut self) {
         self.bus.vdc.begin_frame();
         if let Some(s) = &mut self.bus.sgx {
@@ -650,6 +668,25 @@ mod tests {
 
     fn cart(model: Model) -> Cartridge {
         Cartridge::from_bytes(vec![0; 0x2000], model).unwrap()
+    }
+
+    #[test]
+    fn run_frame_until_stops_before_the_instruction() {
+        // At $E000: NOP; NOP; BRA -4 (back to the first NOP).
+        let mut rom = vec![0xEA; 0x2000];
+        rom[..4].copy_from_slice(&[0xEA, 0xEA, 0x80, 0xFC]);
+        rom[0x1FFE] = 0x00;
+        rom[0x1FFF] = 0xE0;
+        let mut system = System::new(Cartridge::from_bytes(rom, Model::PcEngine).unwrap());
+        assert!(system.run_frame_until(|cpu| cpu.pc == 0xE001));
+        assert_eq!(system.cpu().pc, 0xE001);
+        // Resuming leaves the breakpoint and comes back round to it.
+        assert!(system.run_frame_until(|cpu| cpu.pc == 0xE001));
+        assert_eq!(system.cpu().pc, 0xE001);
+        // With nothing to stop at, the frame completes.
+        let frame = system.frame_count();
+        assert!(!system.run_frame_until(|_| false));
+        assert_eq!(system.frame_count(), frame + 1);
     }
 
     #[test]

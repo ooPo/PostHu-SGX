@@ -44,6 +44,8 @@ pub enum Action {
     LoadState(u8),
     Reset,
     Screenshot,
+    /// Open or close the debugger window.
+    Debugger,
     Toggle(Opt),
     Fullscreen,
     /// Wait for a key (false) or gamepad button (true) for a pad button.
@@ -124,6 +126,7 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 l.push(item("Load state", more, Action::Page(Page::Load)));
                 l.push(item("Reset", "", Action::Reset));
                 l.push(item("Screenshot", "", Action::Screenshot));
+                l.push(item("Debugger", "F12", Action::Debugger));
             }
             l.push(item("Video", more, Action::Page(Page::Video)));
             l.push(item("Controls", more, Action::Page(Page::Controls)));

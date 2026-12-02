@@ -16,15 +16,18 @@
 //!
 //! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, R (held; gamepad: left trigger) rewind, F3 reset, F2 screenshot, F6 scale mode,
-//! F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F1 key help, Esc menu.
+//! F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
+//! Esc menu. The debugger opens in its own window; see `debugger`.
 
 mod config;
 mod crt;
+mod debugger;
 mod font;
 mod input;
 mod menu;
 
 use config::{Aspect, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings};
+use debugger::Debugger;
 use font::{Font, Surface};
 use input::Bindings;
 use menu::{Action, Menu, Nav, Opt, Page};
@@ -35,8 +38,9 @@ use posthu_core::{Cartridge, System, png};
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use sdl3::dialog::{DialogFileFilter, show_open_file_dialog};
 use sdl3::event::Event;
+use sdl3::event::WindowEvent;
 use sdl3::gamepad::{Axis, Button, Gamepad};
-use sdl3::keyboard::{Keycode, Scancode};
+use sdl3::keyboard::{Keycode, Mod, Scancode};
 use sdl3::mouse::MouseButton;
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
@@ -66,7 +70,7 @@ const TRIGGER_THRESHOLD: i16 = 16_000;
 /// How long a status message stays on screen.
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
 
-const HELP: &str = "Esc menu  F5/F7 save/load  Tab fast  R rewind";
+const HELP: &str = "Esc menu  F5/F7 save/load  Tab fast  R rewind  F12 debugger";
 
 fn main() -> ExitCode {
     let path = std::env::args().nth(1).map(PathBuf::from);
@@ -365,6 +369,84 @@ impl<'a> Overlay<'a> {
     }
 }
 
+/// The debugger's window: the debugger drawn on a surface, scaled up.
+struct DebugWindow {
+    canvas: Canvas<Window>,
+    creator: TextureCreator<WindowContext>,
+    surface: Surface,
+    bytes: Vec<u8>,
+}
+
+impl DebugWindow {
+    fn open(video: &sdl3::VideoSubsystem) -> Result<Self, String> {
+        let window = video
+            .window(
+                "PostHu-SGX debugger",
+                debugger::WIDTH as u32,
+                debugger::HEIGHT as u32,
+            )
+            .resizable()
+            .high_pixel_density()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let canvas = window.into_canvas();
+        let creator = canvas.texture_creator();
+        Ok(Self {
+            canvas,
+            creator,
+            surface: Surface::new(),
+            bytes: Vec::new(),
+        })
+    }
+
+    fn id(&self) -> u32 {
+        self.canvas.window().id()
+    }
+
+    /// Output pixels per debugger pixel: whole multiples when it fits.
+    fn scale(&self) -> f32 {
+        let (w, h) = self.canvas.output_size().unwrap_or((1, 1));
+        let s = (w as f32 / debugger::WIDTH as f32).min(h as f32 / debugger::HEIGHT as f32);
+        if s >= 1.0 { s.floor() } else { s }
+    }
+
+    /// A point in window coordinates as debugger pixels.
+    fn to_surface(&self, x: f32, y: f32) -> (i32, i32) {
+        let (w, _) = self.canvas.window().size();
+        let (out_w, _) = self.canvas.output_size().unwrap_or((w, 0));
+        let k = out_w as f32 / w.max(1) as f32 / self.scale();
+        ((x * k) as i32, (y * k) as i32)
+    }
+
+    fn present(
+        &mut self,
+        debugger: &mut Debugger,
+        font: &Font,
+        system: Option<&System>,
+    ) -> Result<(), String> {
+        debugger.draw(&mut self.surface, font, system);
+        let (w, h) = (self.surface.width as u32, self.surface.height as u32);
+        let mut tex = self
+            .creator
+            .create_texture_streaming(PixelFormat::ARGB8888, w, h)
+            .map_err(|e| e.to_string())?;
+        tex.set_scale_mode(ScaleMode::Nearest);
+        self.bytes.clear();
+        self.bytes
+            .extend(self.surface.pixels.iter().flat_map(|p| p.to_ne_bytes()));
+        tex.update(None, &self.bytes, w as usize * 4)
+            .map_err(|e| e.to_string())?;
+        let s = self.scale();
+        self.canvas.set_draw_color(Color::RGB(0x10, 0x14, 0x18));
+        self.canvas.clear();
+        self.canvas
+            .copy(&tex, None, FRect::new(0.0, 0.0, w as f32 * s, h as f32 * s))
+            .map_err(|e| e.to_string())?;
+        self.canvas.present();
+        Ok(())
+    }
+}
+
 // --- main loop ------------------------------------------------------------------------------
 
 /// What a file dialog was opened for.
@@ -408,6 +490,7 @@ struct App {
     menu: Menu,
     recent: Vec<PathBuf>,
     picks: Picks,
+    debugger: Debugger,
 }
 
 impl App {
@@ -654,6 +737,14 @@ impl App {
                 }
                 self.settings_changed();
             }
+            Action::Debugger => {
+                if self.debugger.open {
+                    self.debugger.hide();
+                } else {
+                    self.menu.close();
+                    self.debugger.show(session.as_ref().map(|s| &s.system));
+                }
+            }
             Action::Page(_) | Action::Bind(..) | Action::Back | Action::Nothing => {}
             Action::Resume
             | Action::SaveState(_)
@@ -782,6 +873,7 @@ impl App {
             Keycode::F8 => Action::Toggle(Opt::Filter),
             Keycode::F9 => Action::Toggle(Opt::Aspect),
             Keycode::F11 => Action::Fullscreen,
+            Keycode::F12 => Action::Debugger,
             Keycode::P if session.is_some() => {
                 self.paused = !self.paused;
                 if let Some(audio) = audio {
@@ -823,6 +915,7 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         message: None,
         menu: Menu::new(),
         picks: mpsc::channel(),
+        debugger: Debugger::new(),
     };
     let mut session: Option<Session> = None;
     if let Some(path) = path {
@@ -881,6 +974,8 @@ fn run(path: Option<&Path>) -> Result<(), String> {
     let mut next_frame = Instant::now();
     let mut title = String::new();
     let mut was_rewinding = false;
+    let mut debug_window: Option<DebugWindow> = None;
+    let mut was_halted = false;
     'running: loop {
         // Window points to output pixels, for the mouse.
         let point_scale = {
@@ -890,8 +985,58 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         };
         for event in events.poll_iter() {
             let a = audio.as_ref();
+            // The debugger window's own events.
+            if let Some(dw) = &debug_window
+                && event.get_window_id() == Some(dw.id())
+            {
+                let system = session.as_mut().map(|s| &mut s.system);
+                match event {
+                    Event::Window {
+                        win_event: WindowEvent::CloseRequested,
+                        ..
+                    }
+                    | Event::KeyDown {
+                        keycode: Some(Keycode::F12),
+                        repeat: false,
+                        ..
+                    } => app.debugger.hide(),
+                    Event::KeyDown {
+                        keycode: Some(key),
+                        keymod,
+                        ..
+                    } => {
+                        let shift = keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                        app.debugger.key(key, shift, system);
+                    }
+                    Event::MouseWheel {
+                        y,
+                        mouse_x,
+                        mouse_y,
+                        ..
+                    } => {
+                        let (x, py) = dw.to_surface(mouse_x, mouse_y);
+                        app.debugger
+                            .wheel(x, py, y.round() as i32, system.map(|s| &*s));
+                    }
+                    Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Left,
+                        x,
+                        y,
+                        ..
+                    } => {
+                        let (x, y) = dw.to_surface(x, y);
+                        app.debugger.click(x, y);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             let quit = match event {
                 Event::Quit { .. } => true,
+                Event::Window {
+                    win_event: WindowEvent::CloseRequested,
+                    ..
+                } => true,
                 // Binding a key or button.
                 Event::KeyDown {
                     scancode: Some(sc),
@@ -1024,10 +1169,28 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         if session.is_none() && !app.menu.open {
             app.menu.show();
         }
+        if app.debugger.open != debug_window.is_some() {
+            debug_window = None;
+            if app.debugger.open {
+                match DebugWindow::open(&video) {
+                    Ok(w) => debug_window = Some(w),
+                    Err(e) => {
+                        app.say(format!("no debugger window: {e}"));
+                        app.debugger.hide();
+                    }
+                }
+            }
+        }
+        if app.debugger.halted != was_halted {
+            was_halted = app.debugger.halted;
+            if let Some(audio) = &audio {
+                audio.clear();
+            }
+        }
 
         let keys = events.keyboard_state();
         let fast = keys.is_scancode_pressed(Scancode::Tab) && !app.menu.open;
-        let running = session.is_some() && !app.paused && !app.menu.open;
+        let running = session.is_some() && !app.paused && !app.menu.open && !app.debugger.halted;
         let rewind_held = app.settings.rewind
             && ((keys.is_scancode_pressed(Scancode::R) && !app.bindings.uses_key(Scancode::R))
                 || gamepad
@@ -1052,14 +1215,21 @@ fn run(path: Option<&Path>) -> Result<(), String> {
                     }
                 }
             } else {
-                let pressed = app.bindings.keyboard(&keys)
-                    | gamepad.as_ref().map_or(0, |g| app.bindings.gamepad(g));
+                // Keys typed into the debugger window don't press buttons.
+                let keyboard = if canvas.window().has_input_focus() {
+                    app.bindings.keyboard(&keys)
+                } else {
+                    0
+                };
+                let pressed = keyboard | gamepad.as_ref().map_or(0, |g| app.bindings.gamepad(g));
                 s.system.set_pad(0, pressed);
                 for _ in 0..if fast { FAST_FORWARD_FRAMES } else { 1 } {
                     if app.settings.rewind && s.system.frame_count() % REWIND_EVERY == 0 {
                         s.rewind.push(s.system.save_state());
                     }
-                    s.system.run_frame();
+                    if app.debugger.run_frame(&mut s.system) {
+                        break;
+                    }
                 }
             }
             if s.system.frame_count() % BRAM_SAVE_INTERVAL == 0 {
@@ -1113,6 +1283,13 @@ fn run(path: Option<&Path>) -> Result<(), String> {
             overlay.present(&mut canvas)?;
         }
         canvas.present();
+        if let Some(dw) = &mut debug_window {
+            dw.present(
+                &mut app.debugger,
+                &overlay.font,
+                session.as_ref().map(|s| &s.system),
+            )?;
+        }
 
         // Pacing: the audio queue sets the speed while a game runs at
         // normal speed; otherwise (menu, pause, fast-forward, no audio

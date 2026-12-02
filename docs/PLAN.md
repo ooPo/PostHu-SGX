@@ -59,5 +59,7 @@
 13. **CD sweep** ✅ The sweep runs `.cue`/`.chd` discs too (deduplicated
     across formats), System Card by region, and reports discs that never
     boot past a warning screen.
-14. **Next:** accuracy follow-ups; live debugger; browser build. CI waits until
+14. **Debugger** ✅ A second window with CPU, code, memory and video state,
+    breakpoints and stepping by instruction, call, line or frame.
+15. **Next:** browser build; accuracy follow-ups as games turn them up. CI waits until
     the repository is public (Linux and macOS, CPU vectors cached and pinned).
