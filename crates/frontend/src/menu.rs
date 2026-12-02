@@ -183,7 +183,7 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 match s.filter {
                     Filter::Nearest => "sharp",
                     Filter::Linear => "smooth",
-                    Filter::Crt => "TV",
+                    Filter::Crt => "CRT",
                 },
                 Action::Toggle(Opt::Filter),
             ),

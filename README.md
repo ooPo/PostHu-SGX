@@ -61,7 +61,7 @@ colours, shown with credit to their authors. The programs themselves are not par
   gamepad, 2- or 6-button pads (6-button automatically for the games that
   support it), optional five-player multitap, pause,
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
-  integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
+  integer, 4:3 or square-pixel scaling with sharp, smooth or CRT-style
   (scanlines, RGB mask and glow) filtering, the console's composite colours
   (or plain RGB, or your own `.pal` file), optionally shown as a Japanese
   TV showed them (its phosphors and its bluer white), and an option to
@@ -154,7 +154,7 @@ Default controls (change them under Controls in the menu):
 | F3 | Reset |
 | F2 | Screenshot |
 | F4 | Signal (composite / RGB / palette file) |
-| F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / TV), aspect (4:3 / square pixels) |
+| F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / CRT), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
 | F12 | Debugger window |
 | F1 | Show a short key reminder |

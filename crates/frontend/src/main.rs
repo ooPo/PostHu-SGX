@@ -16,7 +16,7 @@
 //!
 //! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, R (held; gamepad: left trigger) rewind, F3 reset, F2 screenshot, F6 scale mode,
-//! F4 signal (composite / RGB / palette file), F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
+//! F4 signal (composite / RGB / palette file), F8 filter (sharp / smooth / CRT), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
 //! Esc menu. The debugger opens in its own window; see `debugger`.
 
 mod config;
@@ -720,7 +720,7 @@ impl App {
                 match s.filter {
                     Filter::Nearest => "filter: sharp".into(),
                     Filter::Linear => "filter: smooth".into(),
-                    Filter::Crt => "filter: TV".into(),
+                    Filter::Crt => "filter: CRT".into(),
                 }
             }
             Opt::Colours => {

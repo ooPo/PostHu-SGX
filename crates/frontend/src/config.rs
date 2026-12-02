@@ -78,7 +78,7 @@ scale = fit
 # Picture shape: 4:3 (as on a TV) or square (one console pixel per square).
 aspect = 4:3
 
-# Scaling filter: nearest (sharp), linear (smooth) or crt (TV: scanlines,
+# Scaling filter: nearest (sharp), linear (smooth) or crt (scanlines,
 # a faint RGB mask and glow).
 filter = nearest
 
