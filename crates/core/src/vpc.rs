@@ -6,13 +6,22 @@
 //! outside both. Each region has a 4-bit setting:
 //!
 //! - bit 0: show VDC1, bit 1: show VDC2
-//! - bits 2-3: priority mode (front to back):
-//!   - 0: VDC1 sprites, VDC1 background, VDC2 sprites, VDC2 background
-//!   - 1: VDC1 sprites, VDC2 sprites, VDC1 background, VDC2 background
-//!   - 2: VDC1 background, VDC2 sprites, VDC2 background, VDC1 sprites
+//! - bits 2-3: priority mode
 //!
-//! A VDC's sprites marked "behind background" stay behind that VDC's own
-//! background in every mode.
+//! Each VDC resolves its own sprite/background priority and passes the VPC
+//! one pixel plus a flag saying whether it came from a sprite; the VPC
+//! cannot see what lies under that pixel. VDC1's pixel wins unless it is
+//! transparent, except:
+//!
+//! - mode 1: a VDC2 sprite pixel wins over a VDC1 background pixel;
+//! - mode 2: a VDC2 background pixel wins over a VDC1 sprite pixel. The
+//!   VDC1 background under that sprite is lost, so the sprite's shape is
+//!   cut out of VDC1's background.
+//!
+//! Mode 3 acts as 0. The sgxtech notes (Charles MacDonald) describe these
+//! two cases with the mode numbers the other way round; 1941, Aldynes,
+//! Darius Plus and Madou King Granzort all use mode 1 and lose their player
+//! sprites under that numbering.
 //!
 //! The VPC also selects which VDC the CPU's ST0/ST1/ST2 instructions reach.
 //!
@@ -31,45 +40,6 @@ use crate::vdc::Layers;
 /// Window widths count from 64 at the left edge of the display, so values
 /// below 64 make a window empty.
 const WINDOW_ORIGIN: u16 = 64;
-
-/// One layer of one VDC in a priority order.
-#[derive(Clone, Copy)]
-enum Layer {
-    FrontSprites(usize),
-    Background(usize),
-    /// Sprites marked behind their own VDC's background.
-    BackSprites(usize),
-}
-
-use Layer::*;
-
-/// Front-to-back layer orders for priority modes 0-2 (mode 3 acts as 0).
-const ORDERS: [[Layer; 6]; 3] = [
-    [
-        FrontSprites(0),
-        Background(0),
-        BackSprites(0),
-        FrontSprites(1),
-        Background(1),
-        BackSprites(1),
-    ],
-    [
-        FrontSprites(0),
-        FrontSprites(1),
-        Background(0),
-        BackSprites(0),
-        Background(1),
-        BackSprites(1),
-    ],
-    [
-        Background(0),
-        FrontSprites(1),
-        Background(1),
-        BackSprites(1),
-        FrontSprites(0),
-        BackSprites(0),
-    ],
-];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vpc {
@@ -151,33 +121,25 @@ impl Vpc {
     /// Combines one pixel of each VDC into a palette index.
     pub fn mix(&self, x: usize, vdc: [&Layers; 2]) -> u16 {
         let setting = self.setting(x);
-        let enabled = [setting & 1 != 0, setting & 2 != 0];
-        let order = &ORDERS[usize::from((setting >> 2) & 3) % 3];
-        for layer in order {
-            let (index, value) = match *layer {
-                FrontSprites(i) => (
-                    i,
-                    if vdc[i].sprite_in_front {
-                        vdc[i].sprite
-                    } else {
-                        0
-                    },
-                ),
-                Background(i) => (i, vdc[i].bg),
-                BackSprites(i) => (
-                    i,
-                    if vdc[i].sprite_in_front {
-                        0
-                    } else {
-                        vdc[i].sprite
-                    },
-                ),
-            };
-            if enabled[index] && value != 0 {
-                return value;
-            }
+        let p1 = if setting & 1 != 0 {
+            vdc[0].resolve()
+        } else {
+            0
+        };
+        let p2 = if setting & 2 != 0 {
+            vdc[1].resolve()
+        } else {
+            0
+        };
+        // Sprite palette indices are 256-511, background 1-255.
+        let sprite = |p: u16| p >= 0x100;
+        let background = |p: u16| p != 0 && p < 0x100;
+        match (setting >> 2) & 3 {
+            1 if sprite(p2) && background(p1) => p2,
+            2 if sprite(p1) && background(p2) => p2,
+            _ if p1 != 0 => p1,
+            _ => p2,
         }
-        0
     }
 }
 
@@ -240,11 +202,13 @@ mod tests {
     #[test]
     fn mode_2_vdc1_sprites_behind_vdc2() {
         let vpc = vpc(0x0B);
+        assert_eq!(vpc.mix(0, [&V1_BG_SP, &V2_SP]), 0x111, "sprite over sprite");
         assert_eq!(
-            vpc.mix(0, [&V1_BG_SP, &V2_SP]),
-            0x011,
-            "VDC1 background on top"
+            vpc.mix(0, [&V1_BG_SP, &V2_BG]),
+            0x022,
+            "VDC1 background is not seen through its own sprite"
         );
+        assert_eq!(vpc.mix(0, [&V1_BG_SP, &EMPTY]), 0x111);
         let v1_sprite_only = Layers { bg: 0, ..V1_BG_SP };
         assert_eq!(
             vpc.mix(0, [&v1_sprite_only, &V2_BG]),

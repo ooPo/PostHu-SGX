@@ -52,7 +52,7 @@ a difference.
 | Area | Current choice | Doubt |
 |---|---|---|
 | Region registers | $08: bits 0-3 inside both windows, 4-7 window 2 only; $09: bits 0-3 window 1 only, 4-7 outside both | Consistent with the games: Ghouls 'n Ghosts covers the screen with window 2 and shows both VDCs in "window 2 only". |
-| Priority modes | 0: V1 sprites, V1 BG, V2 sprites, V2 BG; 1: V1 sprites, V2 sprites, V1 BG, V2 BG; 2: V1 BG, V2 sprites, V2 BG, V1 sprites | Modes 0 and 1 are used by the commercial games (1941, Aldynes, Darius Plus and Ghouls 'n Ghosts use mode 1); mode 2 is unverified. Sprites marked behind their own background stay behind it in every mode. |
+| Priority modes | Each VDC resolves its own priority and passes one pixel plus a sprite flag; VDC1's pixel wins unless transparent, except mode 1 (a VDC2 sprite beats a VDC1 background pixel) and mode 2 (a VDC2 background pixel beats a VDC1 sprite, cutting the sprite's shape out of VDC1's background). Mode 3 acts as 0 | The single-pixel model is from sgxtech (Charles MacDonald, tested on a SuperGrafx), which gives modes 1 and 2 the other way round; under its numbering 1941, Aldynes, Darius Plus and Madou King Granzort (all mode 1) lose their player sprites, so we keep the game-checked numbering. The change from a six-layer order left all seven games' screenshots identical. Mode 2 is used by none of them. |
 | Windows | Both start at the left edge; a pixel is inside when x + 64 < width | The 64 offset is from documentation; no game seen yet uses a partial window. |
 | Line width | VDC1's display width; VDC2's output is cut or padded to match | The two VDCs are normally programmed identically. |
 | Power-on VPC | Both VDCs shown, mode 0, no windows | Undefined on hardware; all games set it. |
