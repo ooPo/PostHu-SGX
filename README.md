@@ -108,16 +108,22 @@ SDL3 library:
 - **Linux:** your distribution's SDL3 development package, e.g.
   `sudo apt install libsdl3-dev` (Debian 13, Ubuntu 25.04 and later) or
   `sudo dnf install SDL3-devel` (Fedora)
-- **Windows:** see the [`sdl3` crate's
-  instructions](https://crates.io/crates/sdl3) for linking SDL3
+- **Without an SDL3 package** (Windows, older Linux): build SDL3 along with
+  the app, which needs CMake and a C compiler (on Windows, Visual Studio's
+  C++ build tools):
+  `cargo build --release --features posthu-sgx/bundled-sdl`. On Linux,
+  install the development packages for the sound and display systems you
+  use first (ALSA, PulseAudio or PipeWire; X11 or Wayland), or SDL3 is
+  built without them. The list CI installs on Ubuntu is in
+  [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ```sh
 cargo build --release
 cargo test
 ```
 
-The app is `target/release/posthu-sgx`. So far it has been built and
-tested on macOS only; reports from Linux and Windows are welcome.
+The app is `target/release/posthu-sgx`. CI builds and tests it on Linux,
+Windows and macOS; day-to-day play testing has been on macOS.
 
 `.chd` support uses the BSD-licensed [`chd`](https://crates.io/crates/chd)
 crate and its pure-Rust decompressors; build with `--no-default-features` to
