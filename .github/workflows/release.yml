@@ -38,8 +38,10 @@ jobs:
           - os: windows-latest
             target: windows-x86_64
             exe: .exe
-            # The C runtime linked in, so nothing else needs installing.
+            # The C runtime linked in, so nothing else needs installing;
+            # the toolchain file makes CMake build SDL3 the same way.
             rustflags: -C target-feature=+crt-static
+            cmake_toolchain: .github/msvc-static-crt.cmake
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -55,9 +57,15 @@ jobs:
             libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libdbus-1-dev \
             libibus-1.0-dev libudev-dev
       - name: Build
+        shell: bash
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo build --release --locked -p posthu-sgx -p posthu-tools --features posthu-sgx/bundled-sdl
+        run: |
+          if [ -n "${{ matrix.cmake_toolchain }}" ]; then
+            # A Windows path (D:/...), which CMake understands.
+            export CMAKE_TOOLCHAIN_FILE="$(pwd -W)/${{ matrix.cmake_toolchain }}"
+          fi
+          cargo build --release --locked -p posthu-sgx -p posthu-tools --features posthu-sgx/bundled-sdl
       - name: Package
         shell: bash
         run: |
@@ -78,7 +86,12 @@ jobs:
           fi
       - name: Check the app starts
         shell: bash
-        run: target/release/posthu-sgx${{ matrix.exe }} --version
+        run: |
+          target/release/posthu-sgx${{ matrix.exe }} --version
+          if [ "$RUNNER_OS" = Windows ] && grep -aqi "vcruntime140" target/release/posthu-sgx.exe; then
+            echo "::error::posthu-sgx.exe still needs the Visual C++ runtime DLL"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
