@@ -120,7 +120,7 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 
 | Area | Current choice | Doubt |
 |---|---|---|
-| Volume curve | 1.5 dB per channel-volume step, 3 dB per main/balance step; no hard mute at 0 | Exact curve and whether 0 mutes are unverified. |
+| Volume curve | 1.5 dB per channel-volume step, 3 dB per main/balance step. Silent when the main, channel or balance volume is 0, or when (F − main) + (F − top four bits of the channel volume) + (F − balance) reaches 15 (45 dB) | The silence rule and step sizes are from the HuC6280 PSG manual (2.3, Amplitude Level Control); its "about" 1.5/3 dB steps are taken as exact. |
 | Noise | 15-bit LFSR; period (31 − freq) × 64 PSG clocks (32 at freq 31) | Polynomial and rate need checking against recordings. |
 | LFO | Channel 2 steps at its period × LFO frequency (0 = 256); its centred sample, shifted by 0/4/8 bits for modes 1/2/3, is added to channel 1's period | Shift amounts and rate are from memory of the docs, not verified. |
 | Waveform writes | Accepted whenever DDA is off, even while the channel plays | Hardware may ignore writes while the channel is on. |

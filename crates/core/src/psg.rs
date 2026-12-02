@@ -274,17 +274,27 @@ impl Psg {
         }
     }
 
+    /// Per the PSG manual, a side is silent when the main, channel or
+    /// balance volume is 0, or when the attenuation counted in 3 dB units
+    /// (main, the channel volume's top four bits, balance) reaches 15 (the
+    /// chip's 45 dB range); otherwise each channel step is 1.5 dB and each
+    /// main or balance step 3 dB.
     fn update_gain(&mut self, i: usize) {
         let ch = &self.channels[i];
-        let volume = u32::from(0x1F - (ch.control & 0x1F));
-        let side =
-            |main: u8, bal: u8| volume + 2 * u32::from(0x0F - main) + 2 * u32::from(0x0F - bal);
-        let left = side(self.main_volume >> 4, ch.balance >> 4);
-        let right = side(self.main_volume & 0x0F, ch.balance & 0x0F);
-        let (gl, gr) = (
-            self.gain_table[left as usize],
-            self.gain_table[right as usize],
-        );
+        let al = ch.control & 0x1F;
+        let table = &self.gain_table;
+        let side = |main: u8, bal: u8| {
+            let coarse =
+                u32::from(0x0F - main) + u32::from(0x0F - (al >> 1)) + u32::from(0x0F - bal);
+            if main == 0 || bal == 0 || al == 0 || coarse >= 15 {
+                return 0.0;
+            }
+            let steps =
+                u32::from(0x1F - al) + 2 * u32::from(0x0F - main) + 2 * u32::from(0x0F - bal);
+            table[steps as usize]
+        };
+        let gl = side(self.main_volume >> 4, ch.balance >> 4);
+        let gr = side(self.main_volume & 0x0F, ch.balance & 0x0F);
         let ch = &mut self.channels[i];
         ch.gain_left = gl;
         ch.gain_right = gr;
@@ -468,6 +478,27 @@ mod tests {
         let ratio_db = 20.0 * (loud / quiet).log10();
         assert!((ratio_db - 12.0).abs() < 0.5, "{ratio_db} dB");
         assert!(off < 1e-3, "{off}");
+    }
+
+    #[test]
+    fn silent_at_the_45_db_floor() {
+        // Main F, balance F: channel volume 2 (top bits 1) is 42 dB down by
+        // the 3 dB count and still sounds; volume 1 (top bits 0) is silent.
+        let mut psg = psg_with_square(0, 0x100);
+        psg.write(4, 0x80 | 2);
+        let faint = rms(&left(&run_seconds(&mut psg, 0.2))[2400..]);
+        psg.write(4, 0x80 | 1);
+        let floor = rms(&left(&run_seconds(&mut psg, 0.2))[4800..]);
+        assert!(faint > 1e-4 && floor < 1e-5, "{faint} {floor}");
+        // Main 8 and balance 8 (7 + 7 below F) with full channel volume
+        // (top bits F): 14 units still sound; balance 7 makes 15: silent.
+        psg.write(4, 0x80 | 0x1F);
+        psg.write(1, 0x88);
+        psg.write(5, 0x88);
+        let quiet = rms(&left(&run_seconds(&mut psg, 0.2))[4800..]);
+        psg.write(5, 0x77);
+        let gone = rms(&left(&run_seconds(&mut psg, 0.2))[4800..]);
+        assert!(quiet > 1e-4 && gone < 1e-5, "{quiet} {gone}");
     }
 
     #[test]
