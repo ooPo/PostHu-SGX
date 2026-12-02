@@ -111,6 +111,10 @@ pub struct Vdc {
     /// for the vertical blank.
     #[serde(default)]
     vram_dma_pending: bool,
+    /// MWR's VRAM and sprite access widths (bits 0-3), which take effect
+    /// at the start of the vertical blank (HuC6270 manual).
+    #[serde(default)]
+    access_widths: u16,
 
     // Scratch buffers for one line.
     #[serde(skip)]
@@ -188,6 +192,7 @@ impl Vdc {
             vblank_starting: false,
             burst: false,
             vram_dma_pending: false,
+            access_widths: 0,
             sprite_line: Vec::new(),
             bg_line: Vec::new(),
             layer_line: Vec::new(),
@@ -432,6 +437,7 @@ impl Vdc {
     pub fn end_hblank(&mut self) {
         if std::mem::take(&mut self.vblank_starting) {
             self.raise(status::VD, self.regs[CR] & CR_VBLANK_IRQ != 0);
+            self.access_widths = self.regs[MWR] & 0x0F;
             if std::mem::take(&mut self.vram_dma_pending) {
                 self.vram_dma();
             }
@@ -603,13 +609,14 @@ impl Vdc {
         let hde = u32::from((self.regs[HDR] >> 8) & 0x7F);
         let blank = (hde + hsw + hds + 3).saturating_sub(2);
         let width = u32::from(self.regs[HDR] & 0x7F) + 1;
-        let wide_access = self.regs[MWR] & 0x08 != 0;
+        let sm = (self.access_widths >> 2) & 3;
+        let wide_access = sm >= 2;
         let search = match width {
             32.. => 64,
             _ if wide_access => 2 * width,
             _ => 2 * width + 1,
         };
-        let fetch = match (self.regs[MWR] >> 2) & 3 {
+        let fetch = match sm {
             0 | 1 => 2 * blank,
             2 => blank,
             _ => blank / 2,
@@ -624,6 +631,9 @@ impl Vdc {
         self.sprite_line.resize(width, SpritePixel::default());
         let mut cells = 0;
         let (search, fetch) = self.sprite_limits();
+        // Sprite access width 1 (MWR bits 2-3 = 01) fetches two of the four
+        // planes, chosen by bit 0 of the pattern word: 4-colour sprites.
+        let two_planes = (self.access_widths >> 2) & 3 == 1;
 
         for n in 0..64 {
             if n >= search && !self.unlimited_sprites {
@@ -674,7 +684,12 @@ impl Vdc {
             for cell in 0..cells_drawn {
                 let cell_x = if flip_x { cells_wide - 1 - cell } else { cell };
                 let addr = (pattern + cell_x + (row / 16) * 2) * 64 + row % 16;
-                let planes = [0, 16, 32, 48].map(|p| self.vram_read(addr + p));
+                let planes = if two_planes {
+                    let base = if entry[2] & 1 != 0 { addr + 32 } else { addr };
+                    [self.vram_read(base), self.vram_read(base + 16), 0, 0]
+                } else {
+                    [0, 16, 32, 48].map(|p| self.vram_read(addr + p))
+                };
                 for px in 0..16u16 {
                     let x = left + i32::from(cell * 16 + px);
                     let Ok(x) = usize::try_from(x) else { continue };
@@ -1020,10 +1035,13 @@ mod tests {
             "blank 2 + 1 + 1 + 3 = 7: 2 × 5"
         );
         set_reg(&mut vdc, MWR as u8, 0x08);
+        vdc.access_widths = vdc.regs[MWR] & 0x0F;
         assert_eq!(vdc.sprite_limits(), (64, 5), "SM 2: 7 - 2");
         set_reg(&mut vdc, MWR as u8, 0x0C);
+        vdc.access_widths = vdc.regs[MWR] & 0x0F;
         assert_eq!(vdc.sprite_limits(), (64, 2), "SM 3: (7 - 2) / 2");
         set_reg(&mut vdc, MWR as u8, 0x00);
+        vdc.access_widths = vdc.regs[MWR] & 0x0F;
         set_reg(&mut vdc, HSR as u8, 0x0202);
         set_reg(&mut vdc, HDR as u8, 0x041B);
         assert_eq!(
@@ -1049,6 +1067,33 @@ mod tests {
         assert_ne!(line[100], 0, "left half");
         assert_eq!(line[116], 0, "right half dropped");
         assert_eq!(vdc.status & status::OR, status::OR);
+    }
+
+    #[test]
+    fn two_plane_sprites_from_the_next_vertical_blank() {
+        let mut vdc = display();
+        // Pattern 0x100: planes 0-3 hold bits 0, 1, 2, 3 of colour 0xF.
+        write_vram(&mut vdc, 0x100 * 64, &[0xFFFF; 64]);
+        put_sprite(&mut vdc, 0, 64, 32, 0x100, 0);
+        start_display(&mut vdc);
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x10F, "four planes");
+
+        // SM = 1: two planes only, and only after the next vertical blank.
+        set_reg(&mut vdc, MWR as u8, 0x04);
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x10F, "not yet");
+        for line in vdc.display_start + 1..=vdc.display_end {
+            step_line(&mut vdc, line);
+        }
+        start_display(&mut vdc);
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x103, "planes 0-1");
+        write_vram(&mut vdc, 0x100 * 64 + 32, &[0; 16]);
+        vdc.sat[2] |= 1;
+        vdc.render_line(&mut line);
+        assert_eq!(line[0], 0x102, "pattern bit 0 selects planes 2-3");
     }
 
     #[test]
