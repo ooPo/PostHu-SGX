@@ -27,6 +27,8 @@ env:
 jobs:
   lint:
     name: Format and Clippy
+    # Private repositories pay for Actions minutes; run only once public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +42,8 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }})
+    # Private repositories pay for Actions minutes; run only once public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -70,13 +74,20 @@ jobs:
         with:
           path: tests/external
           key: cpu-tests-${{ hashFiles('scripts/fetch-cpu-tests.sh') }}
+      # If the download fails, the vector test is skipped rather than failing.
       - if: runner.os == 'Linux' && steps.vectors.outputs.cache-hit != 'true'
-        run: scripts/fetch-cpu-tests.sh
+        run: |
+          scripts/fetch-cpu-tests.sh || {
+            rm -rf tests/external
+            echo "::warning::could not fetch the CPU test vectors; their test is skipped"
+          }
       - run: cargo build --release --workspace --locked ${{ matrix.features }}
       - run: cargo test --release --workspace --locked ${{ matrix.features }}
 
   msrv:
     name: Minimum Rust version
+    # Private repositories pay for Actions minutes; run only once public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

@@ -10,7 +10,9 @@ set -eu
 
 COUNT=${COUNT:-1000}
 VARIANT=rockwell65c02
-BASE="https://raw.githubusercontent.com/SingleStepTests/65x02/main/$VARIANT/v1"
+# A fixed commit, so the vectors never change under the tests.
+COMMIT=${COMMIT:-2f6980a2d95757486c7bee24355c360e40e2a224}
+BASE="https://raw.githubusercontent.com/SingleStepTests/65x02/$COMMIT/$VARIANT/v1"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/tests/external/65x02/$VARIANT"
 # One test per line, a few hundred bytes each; this range always covers $COUNT.
 BYTES=$((COUNT * 700))
