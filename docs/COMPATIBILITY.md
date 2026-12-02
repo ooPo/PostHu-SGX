@@ -32,6 +32,8 @@ before); and Meteor Blaster (PD) lost a -74 dB residue the same way.
 | Image | Change | Cause (see `docs/NOTES.md`) |
 |---|---|---|
 | Street Fighter II' (J), Victory Run, R-Type | Split screens no longer jump a line or draw a torn row | Lines sampled 240 master cycles after the horizontal blank. |
+| Street Fighter II' Champion Edition (J) and translation | Score bar correct instead of garbage digits | `BIT #imm` sets N and V on the HuC6280. |
+| Drop Off, Bull Fight, Volfied and two others | Different sound | LFO depth and channel 2 as the PSG manual gives them. |
 | Fighting Run (J) | Pilot portraits and robots drawn correctly instead of noise | 4-colour sprites (sprite access width 1). |
 | Fantasy Zone, Tricky and others | Frames started with the display off show the sprite backdrop, not half-loaded graphics | VDC burst mode. |
 | Galaga '88 / '90 | A few starfield dots (sprites 57-63) not shown | Sprite search limit for a 28-character display; looks right by eye. |
