@@ -23,6 +23,8 @@
 *.7z
 # Third-party test suites fetched at test time (licensing varies)
 /tests/external/
+# Third-party documentation kept locally for reference (not ours to publish)
+/docs/community/
 
 # --- Build output ---
 /target/
