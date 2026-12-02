@@ -55,8 +55,9 @@ authors. The programs themselves are not part of this repository.</sub>
 - **Playing:** an in-window menu (keyboard, gamepad or mouse) with file
   picker, recent games and save-state slots; remappable keyboard and
   gamepad, 2- or 6-button pads, optional five-player multitap, pause,
-  reset, 4× fast-forward, screenshots, fullscreen, and fit, integer, 4:3 or
-  square-pixel scaling with sharp or smooth filtering.
+  reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
+  integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
+  (scanlines, RGB mask and glow) filtering.
 - **Compatibility:** in a test collection of 676 unique card images (retail
   games, translations, hacks, prototypes and homebrew), 674 run. See
   [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
@@ -128,9 +129,10 @@ Default controls (change them under Controls in the menu):
 | 0-9 | Choose the state slot |
 | P | Pause |
 | Tab (hold) | Fast-forward (4×, no sound) |
+| R (hold) | Rewind (2×, no sound); gamepad: left trigger |
 | F3 | Reset |
 | F2 | Screenshot |
-| F6 / F8 / F9 | Scale mode (fit / integer), filter (nearest / linear), aspect (4:3 / square pixels) |
+| F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / TV), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
 | F1 | Show a short key reminder |
 | Esc | Menu |
@@ -146,7 +148,7 @@ on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, region (auto / japan / usa),
-  multitap, 6-button pads, backup RAM, Arcade Card, the controls, and
+  multitap, 6-button pads, backup RAM, Arcade Card, rewind, the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System
   Card (3.0) to play Super CD-ROM² games too. Written with commented
@@ -173,6 +175,7 @@ cargo run -p posthu-tools -- vdc game.pce 600     # VDC (and SuperGrafx VPC) reg
 cargo run -p posthu-tools -- dis game.pce E000 40 600   # disassemble after 600 frames
 cargo run -p posthu-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, sprites, map, SAT
 cargo run -p posthu-tools -- statecheck game.pce 2400   # save/load a state, check runs match
+cargo run -p posthu-tools -- rewindcheck game.pce 3600  # rewind buffer: cost, and exact stepping back
 cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep
 cargo run -p posthu-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
 cargo run -p posthu-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input

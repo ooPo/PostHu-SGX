@@ -18,6 +18,7 @@ pub mod frame;
 pub mod joypad;
 pub mod png;
 pub mod psg;
+pub mod rewind;
 pub mod system;
 pub mod vce;
 pub mod vdc;

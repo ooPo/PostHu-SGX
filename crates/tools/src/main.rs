@@ -23,6 +23,7 @@
 //! posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]
 //!                                          record audio, print levels
 //! posthu-tool statecheck <file> <frames>   check a restored state runs identically
+//! posthu-tool rewindcheck <file> <frames>  record a rewind buffer, step back through it, report its cost
 //! posthu-tool sweep <dir> <out-dir> [frames]
 //!                                          compatibility report for a collection
 //! ```
@@ -79,6 +80,7 @@ const USAGE: &str = "usage:
   posthu-tool dis <file> <hex-addr> [count] [frames]
   posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
   posthu-tool statecheck <file> <frames>
+  posthu-tool rewindcheck <file> <frames>
   posthu-tool sweep <dir> <out-dir> [frames]
   posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
@@ -144,6 +146,10 @@ fn main() -> ExitCode {
         }
         Some("statecheck") if args.len() == 3 => match args[2].parse::<u64>() {
             Ok(frames) => state_check(Path::new(&args[1]), frames),
+            Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
+        Some("rewindcheck") if args.len() == 3 => match args[2].parse::<u64>() {
+            Ok(frames) => rewind_check(Path::new(&args[1]), frames),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
         },
         Some("dump") if args.len() >= 4 => match args[2].parse::<u64>() {
@@ -526,6 +532,80 @@ fn dis(path: &Path, mut addr: u16, count: u64, frames: u64) -> Result<(), String
         println!("{:04X}  {:<20} {}", insn.addr, bytes.join(" "), insn.text);
         addr = addr.wrapping_add(insn.bytes.len() as u16);
     }
+    Ok(())
+}
+
+/// Records a state every other frame into a rewind buffer, then steps
+/// back through all of it checking each state, and checks that play from
+/// the oldest one matches the original run.
+fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let hash = |d: &[u8]| {
+        let mut h = DefaultHasher::new();
+        d.hash(&mut h);
+        h.finish()
+    };
+    let mut system = load_system(path)?;
+    let pad = |n: u64| if n % 120 < 6 { buttons::RUN } else { 0 };
+    let mut rewind = posthu_core::rewind::Rewind::new(64 << 20);
+    let mut recorded = Vec::new(); // (frame, state hash)
+    let mut frame_hashes = Vec::new();
+    let mut push_time = std::time::Duration::ZERO;
+    for n in 0..frames {
+        if n % 2 == 0 {
+            let t = std::time::Instant::now();
+            let state = system.save_state();
+            recorded.push((n, hash(&state)));
+            rewind.push(state);
+            push_time += t.elapsed();
+        }
+        system.set_pad(0, pad(n));
+        system.run_frame();
+        frame_hashes.push(system.frame().hash());
+    }
+    let pushes = recorded.len();
+    let state_len = system.save_state().len();
+    let bytes = rewind.bytes();
+    let held = rewind.len() + 1;
+    let mut checked = 0;
+    let mut oldest = recorded.last().copied();
+    let mut it = recorded.iter().rev().skip(1);
+    while let Some(state) = rewind.pop() {
+        let &(n, h) = it.next().ok_or("more states than recorded")?;
+        if hash(state) != h {
+            return Err(format!("state for frame {n} differs after stepping back"));
+        }
+        checked += 1;
+        oldest = Some((n, h));
+    }
+    // Replay from the oldest state reached.
+    let (start, _) = oldest.ok_or("nothing recorded")?;
+    let mut again = load_system(path)?;
+    let mut sys = load_system(path)?;
+    for n in 0..start {
+        sys.set_pad(0, pad(n));
+        sys.run_frame();
+    }
+    again
+        .load_state(&sys.save_state())
+        .map_err(|e| e.to_string())?;
+    for n in start..frames {
+        again.set_pad(0, pad(n));
+        again.run_frame();
+        if again.frame().hash() != frame_hashes[n as usize] {
+            return Err(format!("replay differs at frame {n}"));
+        }
+    }
+    println!(
+        "{held} of {pushes} states held ({:.1} s of play) in {:.1} MB; state {} KB, \
+         difference {:.1} KB on average; {:.2} ms per frame recorded; \
+         stepped back through {checked} states, all exact",
+        held as f64 * 2.0 / 59.83,
+        bytes as f64 / 1e6,
+        state_len / 1024,
+        (bytes - state_len) as f64 / (held - 1).max(1) as f64 / 1024.0,
+        push_time.as_secs_f64() * 1000.0 / pushes as f64,
+    );
     Ok(())
 }
 

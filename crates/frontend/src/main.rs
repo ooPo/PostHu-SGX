@@ -15,10 +15,11 @@
 //! Start = Run; West, North and the shoulder buttons = III-VI.
 //!
 //! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
-//! Tab (held) fast-forward, F3 reset, F2 screenshot, F6 scale mode,
-//! F8 filter, F9 aspect, F11 fullscreen, F1 key help, Esc menu.
+//! Tab (held) fast-forward, R (held; gamepad: left trigger) rewind, F3 reset, F2 screenshot, F6 scale mode,
+//! F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F1 key help, Esc menu.
 
 mod config;
+mod crt;
 mod font;
 mod input;
 mod menu;
@@ -29,11 +30,12 @@ use input::Bindings;
 use menu::{Action, Menu, Nav, Opt, Page};
 use posthu_core::cart::Region;
 use posthu_core::psg::SAMPLE_RATE;
+use posthu_core::rewind::Rewind;
 use posthu_core::{Cartridge, System, png};
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use sdl3::dialog::{DialogFileFilter, show_open_file_dialog};
 use sdl3::event::Event;
-use sdl3::gamepad::{Button, Gamepad};
+use sdl3::gamepad::{Axis, Button, Gamepad};
 use sdl3::keyboard::{Keycode, Scancode};
 use sdl3::mouse::MouseButton;
 use sdl3::pixels::{Color, PixelFormat};
@@ -54,10 +56,17 @@ const AUDIO_QUEUE_FRAMES: usize = 2400;
 const FAST_FORWARD_FRAMES: usize = 4;
 /// How often backup RAM is written to disk when it has changed.
 const BRAM_SAVE_INTERVAL: u64 = 120;
+/// Memory for rewinding, and how often a state is recorded (in frames).
+/// Rewinding steps back one recorded state per displayed frame, so it
+/// runs at this many times normal speed.
+const REWIND_BUDGET: usize = 64 << 20;
+const REWIND_EVERY: u64 = 2;
+/// Left-trigger travel that counts as held, for rewinding.
+const TRIGGER_THRESHOLD: i16 = 16_000;
 /// How long a status message stays on screen.
 const MESSAGE_TIME: Duration = Duration::from_secs(3);
 
-const HELP: &str = "Esc menu  F5/F7 save/load  P pause  Tab fast";
+const HELP: &str = "Esc menu  F5/F7 save/load  Tab fast  R rewind";
 
 fn main() -> ExitCode {
     let path = std::env::args().nth(1).map(PathBuf::from);
@@ -129,6 +138,8 @@ struct Session {
     system: System,
     name: String,
     data_dir: PathBuf,
+    /// Recent states for rewinding.
+    rewind: Rewind,
 }
 
 impl Session {
@@ -161,6 +172,7 @@ impl Session {
             system,
             name,
             data_dir: data_dir.to_path_buf(),
+            rewind: Rewind::new(REWIND_BUDGET),
         };
         let mut session = session;
         if let Ok(bytes) = std::fs::read(session.bram_path())
@@ -205,7 +217,9 @@ impl Session {
     fn load_state(&mut self, slot: u8) -> Result<(), String> {
         let path = self.state_path(slot);
         let data = std::fs::read(&path).map_err(|_| format!("slot {slot} is empty"))?;
-        self.system.load_state(&data).map_err(|e| e.to_string())
+        self.system.load_state(&data).map_err(|e| e.to_string())?;
+        self.rewind.clear();
+        Ok(())
     }
 
     fn screenshot(&self) -> Result<PathBuf, String> {
@@ -267,7 +281,7 @@ struct Screen<'a> {
 }
 
 impl<'a> Screen<'a> {
-    fn upload(&mut self, system: &System, filter: Filter) -> Result<&Texture<'a>, String> {
+    fn upload(&mut self, system: &System, filter: Filter) -> Result<&mut Texture<'a>, String> {
         let frame = system.frame();
         let size = (frame.width() as u32, frame.height() as u32);
         if self.texture.is_none() || self.size != size || self.filter != filter {
@@ -277,7 +291,7 @@ impl<'a> Screen<'a> {
                 .map_err(|e| e.to_string())?;
             tex.set_scale_mode(match filter {
                 Filter::Nearest => ScaleMode::Nearest,
-                Filter::Linear => ScaleMode::Linear,
+                Filter::Linear | Filter::Crt => ScaleMode::Linear,
             });
             self.texture = Some(tex);
             self.size = size;
@@ -555,11 +569,13 @@ impl App {
             Opt::Filter => {
                 s.filter = match s.filter {
                     Filter::Nearest => Filter::Linear,
-                    Filter::Linear => Filter::Nearest,
+                    Filter::Linear => Filter::Crt,
+                    Filter::Crt => Filter::Nearest,
                 };
                 match s.filter {
                     Filter::Nearest => "filter: sharp".into(),
                     Filter::Linear => "filter: smooth".into(),
+                    Filter::Crt => "filter: TV".into(),
                 }
             }
             Opt::SixButton => {
@@ -591,6 +607,13 @@ impl App {
             Opt::ArcadeCard => {
                 s.arcade_card = !s.arcade_card;
                 format!("Arcade Card {next_game}")
+            }
+            Opt::Rewind => {
+                s.rewind = !s.rewind;
+                if let Some(session) = session.as_mut() {
+                    session.rewind.clear();
+                }
+                String::new()
             }
         };
         self.settings_changed();
@@ -664,6 +687,7 @@ impl App {
                     Action::Reset => {
                         s.save_bram();
                         s.system.reset();
+                        s.rewind.clear();
                         self.say("reset");
                     }
                     Action::Screenshot => match s.screenshot() {
@@ -829,6 +853,7 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         filter: Filter::Nearest,
         bytes: Vec::new(),
     };
+    let mut tv = crt::Crt::new(&creator);
     let mut overlay = Overlay {
         creator: &creator,
         texture: None,
@@ -855,6 +880,7 @@ fn run(path: Option<&Path>) -> Result<(), String> {
     let started = Instant::now();
     let mut next_frame = Instant::now();
     let mut title = String::new();
+    let mut was_rewinding = false;
     'running: loop {
         // Window points to output pixels, for the mouse.
         let point_scale = {
@@ -1002,12 +1028,39 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         let keys = events.keyboard_state();
         let fast = keys.is_scancode_pressed(Scancode::Tab) && !app.menu.open;
         let running = session.is_some() && !app.paused && !app.menu.open;
+        let rewind_held = app.settings.rewind
+            && ((keys.is_scancode_pressed(Scancode::R) && !app.bindings.uses_key(Scancode::R))
+                || gamepad
+                    .as_ref()
+                    .is_some_and(|g| g.axis(Axis::TriggerLeft) > TRIGGER_THRESHOLD));
+        let rewinding = running && rewind_held;
+        if rewinding
+            && !was_rewinding
+            && let Some(audio) = &audio
+        {
+            audio.clear();
+        }
+        was_rewinding = rewinding;
         if let Some(s) = session.as_mut().filter(|_| running) {
-            let pressed = app.bindings.keyboard(&keys)
-                | gamepad.as_ref().map_or(0, |g| app.bindings.gamepad(g));
-            s.system.set_pad(0, pressed);
-            for _ in 0..if fast { FAST_FORWARD_FRAMES } else { 1 } {
-                s.system.run_frame();
+            if rewinding {
+                // Step back one recorded state and show its next frame.
+                if let Some(state) = s.rewind.pop() {
+                    let state = state.to_vec();
+                    if s.system.load_state(&state).is_ok() {
+                        s.system.set_pad(0, 0);
+                        s.system.run_frame();
+                    }
+                }
+            } else {
+                let pressed = app.bindings.keyboard(&keys)
+                    | gamepad.as_ref().map_or(0, |g| app.bindings.gamepad(g));
+                s.system.set_pad(0, pressed);
+                for _ in 0..if fast { FAST_FORWARD_FRAMES } else { 1 } {
+                    if app.settings.rewind && s.system.frame_count() % REWIND_EVERY == 0 {
+                        s.rewind.push(s.system.save_state());
+                    }
+                    s.system.run_frame();
+                }
             }
             if s.system.frame_count() % BRAM_SAVE_INTERVAL == 0 {
                 s.save_bram();
@@ -1024,12 +1077,29 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         canvas.clear();
         if let Some(s) = &session {
             let frame_size = (s.system.frame().width(), s.system.frame().height());
+            let rect = display_rect(out, frame_size, &app.settings);
             let texture = screen.upload(&s.system, app.settings.filter)?;
-            canvas
-                .copy(texture, None, display_rect(out, frame_size, &app.settings))
-                .map_err(|e| e.to_string())?;
+            if app.settings.filter == Filter::Crt {
+                tv.draw(&mut canvas, texture, rect, frame_size.1)?;
+            } else {
+                canvas
+                    .copy(&*texture, None, rect)
+                    .map_err(|e| e.to_string())?;
+            }
         }
-        let message = app.current_message().map(String::from);
+        let message = if rewinding {
+            let at_start = session.as_ref().is_some_and(|s| s.rewind.is_empty());
+            Some(
+                if at_start {
+                    "<< rewind: no further"
+                } else {
+                    "<< rewind"
+                }
+                .to_string(),
+            )
+        } else {
+            app.current_message().map(String::from)
+        };
         if app.menu.open || message.is_some() {
             overlay.begin(out);
             overlay.hits.clear();
@@ -1048,7 +1118,7 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         // normal speed; otherwise (menu, pause, fast-forward, no audio
         // device) the frame clock does and sound is dropped.
         match (&mut audio, session.as_mut()) {
-            (Some(audio), Some(s)) if running && !fast => {
+            (Some(audio), Some(s)) if running && !fast && !rewinding => {
                 audio.push(&mut s.system);
                 audio.wait();
                 continue;

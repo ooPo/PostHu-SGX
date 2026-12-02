@@ -78,7 +78,8 @@ scale = fit
 # Picture shape: 4:3 (as on a TV) or square (one console pixel per square).
 aspect = 4:3
 
-# Scaling filter: nearest (sharp) or linear (smooth).
+# Scaling filter: nearest (sharp), linear (smooth) or crt (TV: scanlines,
+# a faint RGB mask and glow).
 filter = nearest
 
 # Console region: auto (from the file name or the game's own check),
@@ -97,6 +98,11 @@ six_button = false
 
 # Arcade Card for CD games (needed by Arcade CD-ROM² games).
 arcade_card = true
+
+# Rewind: hold R (or a gamepad's left trigger) to run the game backwards.
+# Keeps up to 64 MB of recent play (about a minute for CD games, much more
+# for cards).
+rewind = true
 
 # System Card images for CD-ROM² games (.cue/.chd). Use a Super System Card
 # (version 3.0) to play Super CD-ROM² games too. system_card_us, if set, is
@@ -151,6 +157,8 @@ pub enum Aspect {
 pub enum Filter {
     Nearest,
     Linear,
+    /// Scanlines, mask and glow (see `crt`).
+    Crt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +178,7 @@ pub struct Settings {
     pub backup_ram: bool,
     pub six_button: bool,
     pub arcade_card: bool,
+    pub rewind: bool,
     pub system_card: Option<PathBuf>,
     pub system_card_us: Option<PathBuf>,
     /// Keyboard keys and gamepad buttons for each of [`PAD_BUTTONS`], as
@@ -189,6 +198,7 @@ impl Default for Settings {
             backup_ram: true,
             six_button: false,
             arcade_card: true,
+            rewind: true,
             system_card: None,
             system_card_us: None,
             keys: DEFAULT_KEYS.map(String::from),
@@ -257,7 +267,12 @@ impl Settings {
                 .map(|x| s.aspect = x),
                 "filter" => pick(
                     v,
-                    &[("nearest", Filter::Nearest), ("linear", Filter::Linear)],
+                    &[
+                        ("nearest", Filter::Nearest),
+                        ("linear", Filter::Linear),
+                        ("crt", Filter::Crt),
+                        ("tv", Filter::Crt),
+                    ],
                 )
                 .map(|x| s.filter = x),
                 "region" => pick(
@@ -275,6 +290,7 @@ impl Settings {
                 "backup_ram" => bool_value.map(|b| s.backup_ram = b),
                 "six_button" => bool_value.map(|b| s.six_button = b),
                 "arcade_card" => bool_value.map(|b| s.arcade_card = b),
+                "rewind" => bool_value.map(|b| s.rewind = b),
                 "system_card" => {
                     s.system_card = Some(PathBuf::from(raw_value));
                     Some(())
@@ -326,6 +342,7 @@ impl Settings {
                 match self.filter {
                     Filter::Nearest => "nearest",
                     Filter::Linear => "linear",
+                    Filter::Crt => "crt",
                 }
                 .into(),
             ),
@@ -342,6 +359,7 @@ impl Settings {
             ("backup_ram".into(), on(self.backup_ram)),
             ("six_button".into(), on(self.six_button)),
             ("arcade_card".into(), on(self.arcade_card)),
+            ("rewind".into(), on(self.rewind)),
         ];
         for (key, path) in [
             ("system_card", &self.system_card),

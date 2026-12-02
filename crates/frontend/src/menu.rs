@@ -31,6 +31,7 @@ pub enum Opt {
     Region,
     BackupRam,
     ArcadeCard,
+    Rewind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +173,7 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 match s.filter {
                     Filter::Nearest => "sharp",
                     Filter::Linear => "smooth",
+                    Filter::Crt => "TV",
                 },
                 Action::Toggle(Opt::Filter),
             ),
@@ -182,6 +184,11 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 "6-button pad",
                 on_off(s.six_button),
                 Action::Toggle(Opt::SixButton),
+            ),
+            item(
+                "Rewind (hold R)",
+                on_off(s.rewind),
+                Action::Toggle(Opt::Rewind),
             ),
             item(
                 "Multitap",

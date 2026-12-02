@@ -53,5 +53,8 @@
     native file picker, recent games, state slots with ages, video,
     control and system settings saved back into `settings.txt`; key and
     gamepad remapping; on-screen messages; starts without a game.
-12. **Next:** a CD sweep; accuracy follow-ups; rewind; CRT filter. CI waits until
+12. **Rewind and TV filter** ✅ Hold R (or the left trigger) to rewind
+    through about a minute or more of play, exact to the byte; a TV
+    filter with scanlines (even at any scale), RGB mask and glow.
+13. **Next:** a CD sweep; accuracy follow-ups; live debugger. CI waits until
     the repository is public (Linux and macOS, CPU vectors cached and pinned).

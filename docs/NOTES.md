@@ -160,6 +160,18 @@ are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
 struct changes. `posthu-tool statecheck` verifies that a restored machine runs
 identically to the original.
 
+### Rewind
+
+Every second frame the app records a save state into a 64 MiB buffer
+(`posthu_core::rewind`). Only the newest state is whole; each older one is
+the XOR with the state after it, with runs of zeros squeezed out, so
+stepping back is one decode and the oldest entries drop off the front.
+Holding rewind loads one older state per displayed frame and runs a frame
+to show it (2× speed, silent). Measured with `posthu-tool rewindcheck`
+over a minute of play: cards ~0.5 KB per entry (hours fit), CD games
+~40 KB (about a minute fits, as disc data keeps streaming in); recording
+costs 0.6-1.9 ms per frame.
+
 ## Known game issues
 
 | Game | Symptom | Notes |

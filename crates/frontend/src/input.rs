@@ -71,6 +71,11 @@ impl Bindings {
         (Self { keys, pad }, warnings)
     }
 
+    /// Whether `key` is bound to a pad button.
+    pub fn uses_key(&self, key: Scancode) -> bool {
+        self.keys.iter().any(|(k, _)| *k == key)
+    }
+
     pub fn keyboard(&self, keys: &KeyboardState) -> u16 {
         self.keys
             .iter()
