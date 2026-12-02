@@ -95,14 +95,29 @@ git-ignored.
 The emulator is written from public hardware documentation
 ([docs/REFERENCES.md](docs/REFERENCES.md)), not from other emulators' source code.
 
+PC Engine, SuperGrafx, TurboGrafx-16 and CD-ROM² are trademarks of their
+respective owners. They are used here only to say what PostHu-SGX
+emulates; the project is not affiliated with or endorsed by them.
+
 ## Building
 
-Requires Rust 1.89+ and SDL3 (`brew install sdl3` on macOS).
+Requires Rust 1.89 or later (from [rustup](https://rustup.rs)) and the
+SDL3 library:
+
+- **macOS:** `brew install sdl3`
+- **Linux:** your distribution's SDL3 development package, e.g.
+  `sudo apt install libsdl3-dev` (Debian 13, Ubuntu 25.04 and later) or
+  `sudo dnf install SDL3-devel` (Fedora)
+- **Windows:** see the [`sdl3` crate's
+  instructions](https://crates.io/crates/sdl3) for linking SDL3
 
 ```sh
 cargo build --release
 cargo test
 ```
+
+The app is `target/release/posthu-sgx`. So far it has been built and
+tested on macOS only; reports from Linux and Windows are welcome.
 
 `.chd` support uses the BSD-licensed [`chd`](https://crates.io/crates/chd)
 crate and its pure-Rust decompressors; build with `--no-default-features` to
@@ -297,7 +312,14 @@ about 5 minutes and 25 MB.
 | `crates/frontend` | SDL3 desktop app (`posthu-sgx`). |
 | `crates/tools` | Headless runner and diagnostics (`posthu-tool`). |
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): the clean-room rule, what to put
+in a bug report, and the checks to run before a pull request.
+
 ## License
 
 BSD 3-Clause. See [LICENSE](LICENSE), and [THIRD_PARTY.md](THIRD_PARTY.md)
-for the composite colour table (MIT).
+for the composite colour table (MIT), the Japanese phosphor
+chromaticities, and the licences of the libraries PostHu-SGX is built
+with.
