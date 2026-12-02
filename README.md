@@ -12,7 +12,8 @@ testing and debugging.
 The aim is accuracy you can check. The CPU is validated against 209,000
 instruction test vectors; hardware details that the documentation leaves
 open are recorded along with the game whose behaviour settled them; and a
-sweep tool runs an entire card collection headless and reports what works.
+sweep tool runs an entire card and CD collection headless and reports what
+works.
 
 <table>
   <tr>
@@ -176,14 +177,15 @@ cargo run -p posthu-tools -- dis game.pce E000 40 600   # disassemble after 600 
 cargo run -p posthu-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, sprites, map, SAT
 cargo run -p posthu-tools -- statecheck game.pce 2400   # save/load a state, check runs match
 cargo run -p posthu-tools -- rewindcheck game.pce 3600  # rewind buffer: cost, and exact stepping back
-cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep
+cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep (cards and discs)
 cargo run -p posthu-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
 cargo run -p posthu-tools -- shot game.pce 600 out.png 300:run   # screenshot, scripted input
 cargo run -p posthu-tools -- sheet 900 out.png a.pce b.pce ...   # contact sheet of many games
 ```
 
 `POSTHU_MULTITAP=1` attaches the multitap in the tools as well.
-`POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue`/`.chd` images.
+`POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue`/`.chd` images;
+`POSTHU_BIOS_US` optionally names a card for discs tagged `(USA)`.
 `POSTHU_STATS=1` makes the window app print its average frame rate on exit.
 
 ## Tests

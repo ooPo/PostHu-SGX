@@ -56,5 +56,8 @@
 12. **Rewind and TV filter** ✅ Hold R (or the left trigger) to rewind
     through about a minute or more of play, exact to the byte; a TV
     filter with scanlines (even at any scale), RGB mask and glow.
-13. **Next:** a CD sweep; accuracy follow-ups; live debugger. CI waits until
+13. **CD sweep** ✅ The sweep runs `.cue`/`.chd` discs too (deduplicated
+    across formats), System Card by region, and reports discs that never
+    boot past a warning screen.
+14. **Next:** accuracy follow-ups; live debugger; browser build. CI waits until
     the repository is public (Linux and macOS, CPU vectors cached and pinned).

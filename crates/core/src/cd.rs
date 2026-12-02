@@ -95,6 +95,9 @@ enum EndMode {
 pub struct CdUnit {
     #[serde(skip)]
     disc: Option<Disc>,
+    /// Data sectors delivered since power-on (diagnostics; not saved).
+    #[serde(skip)]
+    sectors_read: u64,
     /// 64 KiB of RAM at banks $80-$87.
     pub ram: Vec<u8>,
 
@@ -157,6 +160,7 @@ impl CdUnit {
     pub fn new(disc: Option<Disc>, super_card: Option<bool>) -> Self {
         Self {
             disc,
+            sectors_read: 0,
             ram: vec![0; 0x1_0000],
             irq_enable: 0,
             ack: false,
@@ -193,6 +197,13 @@ impl CdUnit {
             output: Vec::new(),
             super_card_id: super_card,
         }
+    }
+
+    /// Data sectors the drive has delivered since power-on (not kept in
+    /// save states). A game that loads shows hundreds; a System Card that
+    /// refused the disc, a handful.
+    pub fn sectors_read(&self) -> u64 {
+        self.sectors_read
     }
 
     pub fn disc(&self) -> Option<&Disc> {
@@ -602,6 +613,7 @@ impl CdUnit {
         }
         self.read_lba += 1;
         self.read_left -= 1;
+        self.sectors_read += 1;
         self.irq_status |= irq::READY;
         self.send_data(sector.to_vec());
     }

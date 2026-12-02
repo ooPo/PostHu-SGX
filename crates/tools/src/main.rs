@@ -39,13 +39,28 @@ use posthu_core::{Cartridge, Model, System};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// The System Card for a disc: `POSTHU_BIOS_US` for discs tagged `(USA)`
+/// when set, else `POSTHU_BIOS` (as the app's `system_card_us` and
+/// `system_card`).
+fn system_card_for(disc: &Path) -> Result<PathBuf, String> {
+    let name = disc
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_uppercase())
+        .unwrap_or_default();
+    let us = name.contains("(USA") || name.contains("(U)");
+    let card = us
+        .then(|| std::env::var_os("POSTHU_BIOS_US"))
+        .flatten()
+        .or_else(|| std::env::var_os("POSTHU_BIOS"))
+        .ok_or("CD images need a System Card: set POSTHU_BIOS (and optionally POSTHU_BIOS_US)")?;
+    Ok(PathBuf::from(card))
+}
+
 /// Loads a card image, or a CD image (`.cue`/`.chd`) with the System Card
-/// named by `POSTHU_BIOS`.
+/// from [`system_card_for`].
 fn load_system(path: &Path) -> Result<System, String> {
     let system = if posthu_core::disc::is_disc_image(path) {
-        let bios = std::env::var_os("POSTHU_BIOS")
-            .ok_or("CD images need a System Card: set POSTHU_BIOS to its path")?;
-        System::open_cd(Path::new(&bios), path)?
+        System::open_cd(&system_card_for(path)?, path)?
     } else {
         System::new(Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
     };

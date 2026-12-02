@@ -21,10 +21,23 @@ Of the 674, 46 showed an unchanging picture for the last 10 seconds (title
 screens, menus and board games waiting for input) and about 80 were silent
 (almost all homebrew demos without sound).
 
-## CD-ROM² discs (milestone 8)
+## CD-ROM² discs
 
-Nine discs, each with the matching Super System Card (3.0), run for one
-minute with Run pressed periodically:
+`posthu-tool sweep` runs discs too (`.cue` and `.chd`; the same disc in
+both formats runs once), with the System Card from `POSTHU_BIOS`
+(`POSTHU_BIOS_US` for discs tagged USA) and an Arcade Card:
+
+```sh
+POSTHU_BIOS=... POSTHU_BIOS_US=... posthu-tool sweep cdroms reports/cd-sweep 3600
+```
+
+Discs get one extra status, **no boot**: under 128 KiB loaded in the whole
+run. That is what a System Card refusing the disc, or a game's own "wrong
+System Card" / "needs an Arcade Card" screen, looks like (6-47 sectors in
+testing, against 200+ for every game that ran). Run with System Card 1.0
+and no Arcade Card, the sweep marks exactly the five Super CD-ROM² and
+Arcade games as no boot and the four plain CD-ROM² games as ok. With the
+right cards all nine run (one minute, 5 seconds for the whole sweep):
 
 | Disc | Result |
 |---|---|

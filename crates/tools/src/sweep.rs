@@ -1,12 +1,19 @@
-//! Compatibility sweep: runs every card image in a directory headless and
-//! classifies how far it gets.
+//! Compatibility sweep: runs every card and CD image in a directory headless
+//! and classifies how far it gets.
 //!
-//! Each unique image (by CRC-32) runs for a fixed number of frames with Run
-//! and button I pressed periodically to get past title screens. Results:
+//! Each unique image runs for a fixed number of frames with Run and button
+//! I pressed periodically to get past title screens. Cards are told apart
+//! by CRC-32; discs (`.cue`/`.chd`) by their track layout and first data
+//! sectors, so the same disc in both formats runs once. Discs run with the
+//! System Card from `POSTHU_BIOS` (`POSTHU_BIOS_US` for discs tagged USA)
+//! and an Arcade Card. Results:
 //!
 //! - **crash**: the emulator panicked.
 //! - **runaway**: the CPU spent many frames executing from the I/O page,
 //!   unmapped memory or blank ($FF-filled) ROM, so the game went off the rails.
+//! - **no boot** (discs): the game loaded under 128 KiB from the disc in
+//!   the whole run: the System Card refused it, or the game stopped at its
+//!   own "wrong System Card" / "needs an Arcade Card" screen.
 //! - **blank**: no frame ever showed more than one colour.
 //! - **ok**: none of the above. Flags add detail: `static` (the picture did
 //!   not change during the last 10 seconds) and `silent` (no audio at all).
@@ -15,6 +22,7 @@
 //! sheets of every image's last frame in `<out>/sheet_NNN.png`.
 
 use crate::sheet;
+use posthu_core::disc::{Disc, TrackKind};
 use posthu_core::joypad::buttons;
 use posthu_core::png;
 use posthu_core::{Cartridge, Frame, Model, System};
@@ -29,11 +37,17 @@ const STATIC_WINDOW: u64 = 600;
 /// Frames with the CPU in bad memory before an image counts as runaway.
 const RUNAWAY_FRAMES: u64 = 30;
 const SHEET_CELLS: usize = 16;
+/// Data sectors (128 KiB) a disc must deliver over the run to count as
+/// booted. A System Card that rejects the disc reads under 10; the
+/// "wrong System Card" and "needs an Arcade Card" screens games show
+/// themselves read under 50; every game that ran in testing read over 200.
+const BOOT_SECTORS: u64 = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Status {
     Crash,
     Runaway,
+    NoBoot,
     Blank,
     Ok,
 }
@@ -43,6 +57,7 @@ impl Status {
         match self {
             Status::Crash => "crash",
             Status::Runaway => "runaway",
+            Status::NoBoot => "no boot",
             Status::Blank => "blank",
             Status::Ok => "ok",
         }
@@ -51,9 +66,11 @@ impl Status {
 
 struct Outcome {
     path: PathBuf,
+    /// CRC-32 of a card, or the disc key ([`disc_key`]).
     crc: u32,
     copies: usize,
     model: Model,
+    disc: bool,
     status: Status,
     detail: String,
     is_static: bool,
@@ -77,7 +94,8 @@ fn scripted_buttons(frame: u64) -> u16 {
 fn pc_in_bad_memory(system: &System) -> bool {
     let cpu = system.cpu();
     let bank = (cpu.physical(cpu.pc) >> 13) as u8;
-    let unmapped = matches!(bank, 0x80..=0xF7 | 0xFC..=0xFF);
+    let cd_ram = system.bus().cd.is_some() && matches!(bank, 0x80..=0x87);
+    let unmapped = matches!(bank, 0x80..=0xF7 | 0xFC..=0xFF) && !cd_ram;
     let pc = cpu.pc;
     let blank_rom = system.peek_logical(pc) == 0xFF
         && system.peek_logical(pc.wrapping_add(1)) == 0xFF
@@ -85,8 +103,7 @@ fn pc_in_bad_memory(system: &System) -> bool {
     unmapped || blank_rom
 }
 
-fn run_one(cart: Cartridge, frames: u64) -> (Status, String, bool, bool, Frame) {
-    let mut system = System::new(cart);
+fn run_one(mut system: System, frames: u64) -> (Status, String, bool, bool, Frame) {
     let mut audio = Vec::new();
     let mut energy = 0.0f64;
     let mut colourful = 0u64;
@@ -119,16 +136,24 @@ fn run_one(cart: Cartridge, frames: u64) -> (Status, String, bool, bool, Frame) 
         }
     }
 
+    let sectors = system.bus().cd.as_ref().map(|cd| cd.sectors_read());
     let (status, detail) = if runaway >= RUNAWAY_FRAMES {
         let (n, pc, phys) = first_runaway.unwrap_or_default();
         (
             Status::Runaway,
             format!("from frame {n}: PC ${pc:04X} (physical ${phys:06X})"),
         )
+    } else if let Some(n) = sectors.filter(|&n| n < BOOT_SECTORS) {
+        (Status::NoBoot, format!("{n} sectors read"))
     } else if colourful == 0 {
         (Status::Blank, String::new())
     } else {
         (Status::Ok, String::new())
+    };
+    // Discs: how much the game loaded, a hint for odd results.
+    let detail = match sectors {
+        Some(n) if detail.is_empty() => format!("{n} sectors read"),
+        _ => detail,
     };
     let is_static = status == Status::Ok && recent.len() == 1;
     let silent = energy < 1e-3;
@@ -146,11 +171,61 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
                 .map(str::to_ascii_lowercase)
                 .as_deref(),
             Some("pce" | "sgx")
-        ) {
+        ) || posthu_core::disc::is_disc_image(&path)
+        {
             out.push(path);
         }
     }
     Ok(())
+}
+
+/// Identifies a disc whatever its format: a CRC-32 of the track layout and
+/// the first 16 sectors of the first data track.
+fn disc_key(path: &Path) -> Result<u32, String> {
+    let mut disc = Disc::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut data = Vec::new();
+    data.extend(disc.leadout().to_le_bytes());
+    for t in disc.tracks() {
+        data.push(t.number);
+        data.push(u8::from(t.kind == TrackKind::Data));
+        data.extend(t.start.to_le_bytes());
+        data.extend(t.end.to_le_bytes());
+    }
+    let first_data = disc
+        .tracks()
+        .iter()
+        .find(|t| t.kind == TrackKind::Data)
+        .map(|t| t.start);
+    if let Some(start) = first_data {
+        let mut sector = [0u8; posthu_core::disc::DATA_SECTOR];
+        for lba in start..start + 16 {
+            disc.read_data(lba, &mut sector)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            data.extend_from_slice(&sector);
+        }
+    }
+    Ok(posthu_core::cart::crc32(&data))
+}
+
+/// What one image is, for deduplication and loading.
+fn image_key(path: &Path) -> Result<(u32, bool), String> {
+    if posthu_core::disc::is_disc_image(path) {
+        Ok((disc_key(path)?, true))
+    } else {
+        let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok((cart.crc32(), false))
+    }
+}
+
+/// The machine for an image: cards as they are, discs through the tools'
+/// usual loader (System Card by region, Arcade Card).
+fn load(path: &Path, disc: bool) -> Result<System, String> {
+    if disc {
+        crate::load_system(path)
+    } else {
+        let cart = Cartridge::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(System::new(cart))
+    }
 }
 
 pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
@@ -158,49 +233,66 @@ pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
     collect(dir, &mut paths).map_err(|e| format!("{}: {e}", dir.display()))?;
     paths.sort();
 
-    // Deduplicate by CRC, keeping the first path (sorted) of each image.
-    let mut unique: BTreeMap<u32, (PathBuf, usize)> = BTreeMap::new();
+    // Deduplicate, keeping the first path (sorted) of each image. A disc
+    // in both formats prefers the .chd, which is one file.
+    let mut unique: BTreeMap<(bool, u32), (PathBuf, usize)> = BTreeMap::new();
     let mut load_errors = Vec::new();
     for path in &paths {
-        match Cartridge::load(path) {
-            Ok(cart) => unique.entry(cart.crc32()).or_insert((path.clone(), 0)).1 += 1,
-            Err(e) => load_errors.push(format!("{}: {e}", path.display())),
+        match image_key(path) {
+            Ok((key, disc)) => {
+                let entry = unique.entry((disc, key)).or_insert((path.clone(), 0));
+                entry.1 += 1;
+                let is_chd =
+                    |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("chd"));
+                if is_chd(path) && !is_chd(&entry.0) {
+                    entry.0 = path.clone();
+                }
+            }
+            Err(e) => load_errors.push(e),
         }
     }
-    let mut work: Vec<(u32, PathBuf, usize)> = unique
+    let mut work: Vec<(u32, bool, PathBuf, usize)> = unique
         .into_iter()
-        .map(|(crc, (p, n))| (crc, p, n))
+        .map(|((disc, key), (p, n))| (key, disc, p, n))
         .collect();
-    work.sort_by(|a, b| a.1.cmp(&b.1));
+    work.sort_by(|a, b| a.2.cmp(&b.2));
+    let discs = work.iter().filter(|w| w.1).count();
     eprintln!(
-        "{} images, {} unique; {frames} frames each",
+        "{} images, {} unique ({} cards, {discs} discs); {frames} frames each",
         paths.len(),
-        work.len()
+        work.len(),
+        work.len() - discs
     );
 
     // Panics are reported per image rather than printed.
     std::panic::set_hook(Box::new(|_| {}));
     let queue = Mutex::new(work.into_iter().enumerate().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
+    let errors = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
                 loop {
-                    let Some((index, (crc, path, copies))) = queue.lock().unwrap().pop() else {
+                    let Some((index, (crc, disc, path, copies))) = queue.lock().unwrap().pop()
+                    else {
                         break;
                     };
-                    let cart = match Cartridge::load(&path) {
-                        Ok(c) => c,
-                        Err(_) => continue,
+                    let system = match load(&path, disc) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            errors.lock().unwrap().push(e);
+                            continue;
+                        }
                     };
-                    let model = cart.model();
-                    let outcome = match catch_unwind(AssertUnwindSafe(|| run_one(cart, frames))) {
+                    let model = system.model();
+                    let outcome = match catch_unwind(AssertUnwindSafe(|| run_one(system, frames))) {
                         Ok((status, detail, is_static, silent, frame)) => Outcome {
                             path,
                             crc,
                             copies,
                             model,
+                            disc,
                             status,
                             detail,
                             is_static,
@@ -218,6 +310,7 @@ pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
                                 crc,
                                 copies,
                                 model,
+                                disc,
                                 status: Status::Crash,
                                 detail: msg,
                                 is_static: false,
@@ -239,6 +332,7 @@ pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
     let mut results = results.into_inner().unwrap();
     results.sort_by_key(|(i, _)| *i);
     let results: Vec<Outcome> = results.into_iter().map(|(_, o)| o).collect();
+    load_errors.extend(errors.into_inner().unwrap());
 
     write_report(dir, out, frames, &results, &load_errors)
 }
@@ -280,10 +374,12 @@ fn write_report(
 
     let mut md = String::new();
     let _ = writeln!(md, "# Compatibility sweep\n");
+    let discs = results.iter().filter(|o| o.disc).count();
     let _ = writeln!(
         md,
-        "{} unique images from `{}`, {frames} frames each.\n",
+        "{} unique images ({} cards, {discs} discs) from `{}`, {frames} frames each.\n",
         results.len(),
+        results.len() - discs,
         dir.display()
     );
     let _ = writeln!(md, "| Status | Count |\n|---|---|");
@@ -345,15 +441,16 @@ fn write_report(
     }
     std::fs::write(out.join("sweep.md"), md).map_err(|e| e.to_string())?;
 
-    let mut csv = String::from("status,static,silent,model,crc32,copies,sheet,path,detail\n");
+    let mut csv = String::from("status,static,silent,model,media,crc32,copies,sheet,path,detail\n");
     for (i, o) in results.iter().enumerate() {
         let _ = writeln!(
             csv,
-            "{},{},{},{},{:08x},{},{},\"{}\",\"{}\"",
+            "{},{},{},{},{},{:08x},{},{},\"{}\",\"{}\"",
             o.status.name(),
             o.is_static,
             o.silent,
             o.model,
+            if o.disc { "cd" } else { "card" },
             o.crc,
             o.copies,
             location[i],
