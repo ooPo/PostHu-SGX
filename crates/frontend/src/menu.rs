@@ -37,6 +37,7 @@ pub enum Opt {
     BackupRam,
     ArcadeCard,
     Rewind,
+    RunAhead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +234,15 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 "Rewind (hold R)",
                 on_off(s.rewind),
                 Action::Toggle(Opt::Rewind),
+            ),
+            item(
+                "Run-ahead",
+                match s.run_ahead {
+                    0 => "off".into(),
+                    1 => "1 frame".into(),
+                    n => format!("{n} frames"),
+                },
+                Action::Toggle(Opt::RunAhead),
             ),
             item(
                 "Multitap",

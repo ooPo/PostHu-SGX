@@ -71,7 +71,9 @@
 17. **Frame log** ✅ The debugger lists each frame's video register
     writes, VDC flags and interrupts with the line, the point in the line,
     and the line each change is drawn on.
-18. **Next:** accuracy follow-ups as games turn them up (more CD coverage).
+18. **Run-ahead** ✅ Up to 3 frames, off by default; the machine state
+    stays exactly as without it.
+19. **Next:** accuracy follow-ups as games turn them up (more CD coverage).
     Mid-line register changes are not planned: the HuC6270 manual says
     the chip takes scroll changes once per line (see NOTES.md). A browser build
     is not planned. CI waits until the repository is public (Linux and

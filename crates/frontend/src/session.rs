@@ -18,6 +18,8 @@ pub struct Session {
     data_dir: PathBuf,
     /// Recent states for rewinding.
     pub rewind: Rewind,
+    /// Sound kept from a run-ahead frame, not yet played.
+    audio: Vec<f32>,
 }
 
 impl Session {
@@ -52,6 +54,7 @@ impl Session {
             name,
             data_dir: data_dir.to_path_buf(),
             rewind: Rewind::new(REWIND_BUDGET),
+            audio: Vec::new(),
         };
         let mut session = session;
         if let Ok(bytes) = std::fs::read(session.bram_path())
@@ -60,6 +63,18 @@ impl Session {
             bram.load(&bytes);
         }
         Ok(session)
+    }
+
+    /// Runs one frame, with `ahead` frames of run-ahead (see
+    /// [`System::run_frame_ahead`]).
+    pub fn run_frame_ahead(&mut self, ahead: u32) {
+        self.system.run_frame_ahead(ahead, &mut self.audio);
+    }
+
+    /// Moves the sound produced since the last call to `out`.
+    pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
+        out.append(&mut self.audio);
+        self.system.drain_audio(out);
     }
 
     fn file(&self, dir: &str, name: String) -> PathBuf {

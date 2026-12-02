@@ -133,7 +133,9 @@ pub struct CdUnit {
     audio_end: u32,
     audio_mode: EndMode,
     audio_lba: u32,
-    #[serde(skip)]
+    /// The CD audio sector being played (with the frame carried over from
+    /// the last). Saved: without it a restored state skips the rest of the
+    /// sector, which run-ahead would do every frame.
     audio_frames: Vec<(i16, i16)>,
     audio_pos: f64,
 
@@ -148,7 +150,8 @@ pub struct CdUnit {
 
     pending: u32,
     sample_phase: u64,
-    #[serde(skip)]
+    /// Mixed samples not yet added to the PSG's output (saved, so a
+    /// restored state plays on without a gap).
     output: Vec<f32>,
     super_card_id: Option<bool>,
 }

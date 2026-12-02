@@ -3,7 +3,7 @@
 use super::{App, Pick, is_fullscreen};
 use crate::audio::Audio;
 use crate::config::{
-    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale,
+    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, MAX_RUN_AHEAD, RegionSetting, Scale,
     SixButtonSetting,
 };
 use crate::menu::{Action, Opt};
@@ -119,6 +119,10 @@ impl App {
                 if let Some(session) = session.as_mut() {
                     session.rewind.clear();
                 }
+                String::new()
+            }
+            Opt::RunAhead => {
+                s.run_ahead = (s.run_ahead + 1) % (MAX_RUN_AHEAD + 1);
                 String::new()
             }
         };

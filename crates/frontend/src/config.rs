@@ -124,6 +124,13 @@ arcade_card = true
 # for cards).
 rewind = true
 
+# Run-ahead: 0 (off) to 3 frames. Many games take a frame or two to react to
+# a button; run-ahead shows the reaction that much sooner by running ahead
+# and showing a later frame, then going back. Too many frames makes some
+# games skip or jitter: use the smallest number that feels right. Costs a
+# little more processor time per frame.
+run_ahead = 0
+
 # System Card images for CD-ROM² games (.cue/.chd). Use a Super System Card
 # (version 3.0) to play Super CD-ROM² games too. system_card_us, if set, is
 # used for discs tagged (USA). Paths may be relative to this folder.
@@ -207,6 +214,9 @@ pub enum RegionSetting {
     Usa,
 }
 
+/// The most frames of run-ahead offered.
+pub const MAX_RUN_AHEAD: u32 = 3;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub scale: Scale,
@@ -225,6 +235,8 @@ pub struct Settings {
     pub six_button: SixButtonSetting,
     pub arcade_card: bool,
     pub rewind: bool,
+    /// Frames of run-ahead (0 = off), at most [`MAX_RUN_AHEAD`].
+    pub run_ahead: u32,
     pub system_card: Option<PathBuf>,
     pub system_card_us: Option<PathBuf>,
     /// Keyboard keys and gamepad buttons for each of [`PAD_BUTTONS`], as
@@ -250,6 +262,7 @@ impl Default for Settings {
             six_button: SixButtonSetting::Auto,
             arcade_card: true,
             rewind: true,
+            run_ahead: 0,
             system_card: None,
             system_card_us: None,
             keys: DEFAULT_KEYS.map(String::from),
@@ -378,6 +391,11 @@ impl Settings {
                 .map(|x| s.six_button = x),
                 "arcade_card" => bool_value.map(|b| s.arcade_card = b),
                 "rewind" => bool_value.map(|b| s.rewind = b),
+                "run_ahead" => match v {
+                    "off" => Some(0),
+                    n => n.parse().ok().filter(|n| *n <= MAX_RUN_AHEAD),
+                }
+                .map(|n| s.run_ahead = n),
                 "system_card" => {
                     s.system_card = Some(PathBuf::from(raw_value));
                     Some(())
@@ -470,6 +488,7 @@ impl Settings {
             ),
             ("arcade_card".into(), on(self.arcade_card)),
             ("rewind".into(), on(self.rewind)),
+            ("run_ahead".into(), self.run_ahead.to_string()),
         ];
         for (key, path) in [
             ("palette_file", &self.palette_file),

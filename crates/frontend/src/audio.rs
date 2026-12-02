@@ -1,7 +1,7 @@
 //! Audio output. Emulation waits whenever enough audio is queued, so the
 //! sound card's clock sets the speed.
 
-use posthu_core::System;
+use crate::session::Session;
 use posthu_core::psg::SAMPLE_RATE;
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use std::time::Duration;
@@ -39,9 +39,9 @@ impl Audio {
     }
 
     /// Queues the samples produced since the last call.
-    pub fn push(&mut self, system: &mut System) {
+    pub fn push(&mut self, session: &mut Session) {
         self.buffer.clear();
-        system.drain_audio(&mut self.buffer);
+        session.drain_audio(&mut self.buffer);
         if let Err(e) = self.stream.put_data_f32(&self.buffer) {
             eprintln!("audio: {e}");
         }

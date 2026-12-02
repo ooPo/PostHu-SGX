@@ -60,7 +60,8 @@ colours, shown with credit to their authors. The programs themselves are not par
   picker, recent games and save-state slots; remappable keyboard and
   gamepad, 2- or 6-button pads (6-button automatically for the games that
   support it), optional five-player multitap, pause,
-  reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
+  reset, 4× fast-forward, rewind, run-ahead (up to 3 frames, to cut input
+  lag), screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or CRT-style
   (scanlines, RGB mask and glow) filtering, the console's composite colours
   (or plain RGB, or your own `.pal` file), optionally shown as a Japanese
@@ -207,7 +208,7 @@ before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, colours (composite / rgb / file,
   with `palette_file`), Japanese TV (`japanese_tv`, with its white in `japanese_tv_white`, 8500 K by default), sprite limit, region (auto / japan / usa),
-  multitap, 6-button pads (auto / on / off), backup RAM, Arcade Card, rewind, the controls, and
+  multitap, 6-button pads (auto / on / off), backup RAM, Arcade Card, rewind, run-ahead (0-3 frames), the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System
   Card (3.0) to play Super CD-ROM² games too. Written with commented

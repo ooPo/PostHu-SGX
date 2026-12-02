@@ -123,13 +123,13 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         // device) the frame clock does and sound is dropped.
         match (&mut audio, session.as_mut()) {
             (Some(audio), Some(s)) if frame.running && !frame.fast && !frame.rewinding => {
-                audio.push(&mut s.system);
+                audio.push(s);
                 audio.wait();
                 continue;
             }
             (_, Some(s)) => {
                 let mut discard = Vec::new();
-                s.system.drain_audio(&mut discard);
+                s.drain_audio(&mut discard);
             }
             _ => {}
         }

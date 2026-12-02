@@ -100,7 +100,7 @@ const STATE_MAGIC: [u8; 4] = *b"SGXS";
 /// Bumped whenever the saved machine layout changes: bincode stores fields
 /// in order with no names, so `#[serde(default)]` cannot keep old states
 /// loadable, and a state from another layout must be refused.
-const STATE_VERSION: u32 = 3;
+const STATE_VERSION: u32 = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StateError {
@@ -659,7 +659,7 @@ impl System {
         }
         let mut restored: System =
             bincode::deserialize(&data[header..]).map_err(|_| StateError::Corrupt)?;
-        restored.bus.cart.attach_rom_from(&self.bus.cart);
+        restored.bus.cart.take_rom_from(&mut self.bus.cart);
         if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
             new.take_disc_from(old);
         }
@@ -709,6 +709,28 @@ impl System {
     /// Emulates until the current frame is complete.
     pub fn run_frame(&mut self) {
         while !self.step_instruction() {}
+    }
+
+    /// Run-ahead: emulates one frame, then `ahead` more with the same
+    /// input, shows the last of them, and puts the machine back where the
+    /// first frame left it. Games that take a frame or more to react to a
+    /// button show the reaction that much sooner. Only the first frame's
+    /// audio is kept, appended to `audio` (interleaved stereo, as
+    /// [`System::drain_audio`] gives it). Afterwards the machine is exactly
+    /// as [`System::run_frame`] would leave it; only the picture is ahead.
+    pub fn run_frame_ahead(&mut self, ahead: u32, audio: &mut Vec<f32>) {
+        self.run_frame();
+        self.drain_audio(audio);
+        if ahead == 0 {
+            return;
+        }
+        let state = self.save_state();
+        for _ in 0..ahead {
+            self.run_frame();
+        }
+        // Keeps the picture of the last frame run, and drops its audio.
+        self.load_state(&state)
+            .expect("a state just saved by this machine loads");
     }
 
     /// Emulates until the current frame is complete, or until `stop` says
@@ -936,6 +958,55 @@ mod tests {
         system.load_state(&state).unwrap();
         assert_eq!(system.bus.vce.rgb(1), Colours::rgb().get(1, false));
         assert!(system.bus.vdc.unlimited_sprites());
+    }
+
+    #[test]
+    fn run_ahead_shows_the_future_and_keeps_the_present() {
+        // A card that counts frames in the background colour: at each
+        // vblank interrupt, colour 0 goes up by one.
+        let mut rom = vec![0xEA; 0x2000];
+        #[rustfmt::skip]
+        let code = [
+            0xA9, 0xFF, 0x53, 0x01, // LDA #$FF; TAM #1: I/O at $0000
+            0x03, 0x05, 0x13, 0x08, 0x23, 0x00, // CR = $0008 (vblank interrupt)
+            0x58, 0x80, 0xFE, // CLI; BRA -2
+        ];
+        rom[..code.len()].copy_from_slice(&code);
+        // At $E020: LDA $0000 (acknowledge); INC $2000; LDA $2000;
+        // STZ $0402; STZ $0403; STA $0404; RTI (colour 0 = counter).
+        rom[0x20..0x31].copy_from_slice(&[
+            0xAD, 0x00, 0x00, 0xEE, 0x00, 0x20, 0xAD, 0x00, 0x20, 0x9C, 0x02, 0x04, 0x9C, 0x03,
+            0x04, 0x8D, 0x04,
+        ]);
+        rom[0x31..0x34].copy_from_slice(&[0x04, 0x40, 0xEA]);
+        rom[0x1FF8..0x1FFA].copy_from_slice(&[0x20, 0xE0]);
+        rom[0x1FFE..].copy_from_slice(&[0x00, 0xE0]);
+        let cart = || Cartridge::from_bytes(rom.clone(), Model::PcEngine).unwrap();
+        let (mut plain, mut ahead) = (System::new(cart()), System::new(cart()));
+        // MPR1 maps work RAM at $2000.
+        for s in [&mut plain, &mut ahead] {
+            s.cpu.mpr[1] = 0xF8;
+        }
+        let (mut audio, mut plain_audio) = (Vec::new(), Vec::new());
+        for _ in 0..10 {
+            plain.run_frame();
+            plain.drain_audio(&mut plain_audio);
+            ahead.run_frame_ahead(2, &mut audio);
+        }
+        // The machine is where plain running leaves it, with the same sound...
+        let (a, b) = (ahead.save_state(), plain.save_state());
+        let first = a.iter().zip(&b).position(|(x, y)| x != y);
+        assert!(
+            a.len() == b.len() && first.is_none(),
+            "states differ at {first:?}"
+        );
+        assert_eq!(audio, plain_audio);
+        assert_eq!(ahead.frame_count(), 10);
+        // ...but the picture is two frames ahead.
+        plain.run_frame();
+        plain.run_frame();
+        assert_eq!(ahead.frame().pixels(), plain.frame().pixels());
+        assert!(!audio.is_empty());
     }
 
     #[test]

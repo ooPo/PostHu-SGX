@@ -119,11 +119,21 @@ impl App {
                         .as_ref()
                         .map_or(0, |g| self.bindings.gamepad(g));
                 s.system.set_pad(0, pressed);
+                // Run-ahead is left out while fast-forwarding (nothing to
+                // gain) and with the debugger open (its breakpoints and
+                // frame log should see only real frames).
+                let ahead = if fast || self.debugger.open {
+                    0
+                } else {
+                    self.settings.run_ahead
+                };
                 for _ in 0..if fast { FAST_FORWARD_FRAMES } else { 1 } {
                     if self.settings.rewind && s.system.frame_count() % REWIND_EVERY == 0 {
                         s.rewind.push(s.system.save_state());
                     }
-                    if self.debugger.run_frame(&mut s.system) {
+                    if ahead > 0 {
+                        s.run_frame_ahead(ahead);
+                    } else if self.debugger.run_frame(&mut s.system) {
                         break;
                     }
                 }

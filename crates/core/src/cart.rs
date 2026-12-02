@@ -69,6 +69,10 @@ pub struct Cartridge {
     /// Not part of save states; re-attached from the loaded card.
     #[serde(skip)]
     rom: Vec<u8>,
+    /// CRC-32 of `rom`, worked out once: save states carry it, and run-ahead
+    /// and rewind save and load a state every frame or two.
+    #[serde(skip)]
+    crc: u32,
     model: Model,
     region: Region,
     had_copier_header: bool,
@@ -134,13 +138,14 @@ impl Cartridge {
             return Err(CartError::TooLarge(bytes.len()));
         }
         let bank_map = bank_map(bytes.len().div_ceil(BANK_SIZE));
+        let crc = crc32(&bytes);
         let hardware = if bytes.len() == SF2_SIZE {
             Hardware::StreetFighter2 { page: 0 }
-        } else if POPULOUS_CRCS.contains(&crc32(&bytes)) {
+        } else if POPULOUS_CRCS.contains(&crc) {
             Hardware::Populous {
                 ram: vec![0; 0x8000],
             }
-        } else if let crc @ (SUPER_SYSTEM_CARD_JP | SUPER_SYSTEM_CARD_US) = crc32(&bytes) {
+        } else if let SUPER_SYSTEM_CARD_JP | SUPER_SYSTEM_CARD_US = crc {
             Hardware::SuperSystemCard {
                 ram: vec![0; 0x3_0000],
                 us: crc == SUPER_SYSTEM_CARD_US,
@@ -150,6 +155,7 @@ impl Cartridge {
         };
         Ok(Self {
             rom: bytes,
+            crc,
             model,
             region: Region::Japan,
             had_copier_header,
@@ -241,7 +247,7 @@ impl Cartridge {
 
     /// CRC-32 (IEEE) of the ROM data without header, as used by dump databases.
     pub fn crc32(&self) -> u32 {
-        crc32(&self.rom)
+        self.crc
     }
 
     /// Reads card bank `bank` ($00-$7F) at `offset` within the bank.
@@ -290,8 +296,11 @@ impl Cartridge {
 
     /// Takes the ROM data (not stored in save states) from `other`, the
     /// same card loaded from disk.
-    pub(crate) fn attach_rom_from(&mut self, other: &Cartridge) {
-        self.rom = other.rom.clone();
+    /// Moves the ROM (not part of save states) over from `other`, the card
+    /// a state is being restored onto.
+    pub(crate) fn take_rom_from(&mut self, other: &mut Cartridge) {
+        self.rom = std::mem::take(&mut other.rom);
+        self.crc = other.crc;
         self.bank_map = other.bank_map;
     }
 

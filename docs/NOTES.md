@@ -193,8 +193,23 @@ buffers are not stored; derived tables (RGB palette, volume table, bank map)
 are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
 struct changes: bincode stores fields by position without names, so
 `#[serde(default)]` cannot keep older states loadable, and a state from
-another layout must be refused rather than misread (now version 3). `posthu-tool statecheck` verifies that a restored machine runs
+another layout must be refused rather than misread (now version 4).
+Everything that affects what the machine does next must be in the state,
+buffers included: until version 4 the CD audio sector being played was
+left out, so a restored state skipped the rest of it. Run-ahead (below)
+restores a state every frame and would have skipped CD music constantly. `posthu-tool statecheck` verifies that a restored machine runs
 identically to the original.
+
+### Run-ahead
+
+`System::run_frame_ahead` runs the frame, saves the state, runs up to 3
+more frames with the same buttons, and restores the state, keeping the last
+frame's picture and the first frame's sound. Afterwards the machine is
+byte-for-byte where plain running leaves it, sound included (checked on
+cards, SuperGrafx and every test disc). The frontend leaves it out while
+fast-forwarding, rewinding or with the debugger open. Cost: with 2 frames,
+cards run at about 300 fps and CD games (whose states carry the Arcade
+Card's 2 MB) at about 170, against about 1,000 without it.
 
 ### Rewind
 
