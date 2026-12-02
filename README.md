@@ -52,8 +52,9 @@ authors. The programs themselves are not part of this repository.</sub>
   Super System Card's extra RAM and the Arcade Card.
 - **Saving:** backup RAM (as on a Duo or with a Tennokoe) saved per game,
   and save states in ten slots per game.
-- **Playing:** keyboard or gamepad, 2- or 6-button pads, optional
-  five-player multitap, pause,
+- **Playing:** an in-window menu (keyboard, gamepad or mouse) with file
+  picker, recent games and save-state slots; remappable keyboard and
+  gamepad, 2- or 6-button pads, optional five-player multitap, pause,
   reset, 4× fast-forward, screenshots, fullscreen, and fit, integer, 4:3 or
   square-pixel scaling with sharp or smooth filtering.
 - **Compatibility:** in a test collection of 676 unique card images (retail
@@ -91,14 +92,25 @@ leave it out.
 ## Running
 
 ```sh
-cargo run --release -p posthu-sgx -- path/to/game.pce
+cargo run --release -p posthu-sgx                      # opens the menu
+cargo run --release -p posthu-sgx -- path/to/game.pce  # starts a game
 ```
+
+Esc opens the menu (on a gamepad: Guide/Home, or click the right stick).
+From it you can open a game or pick a recent one, save and load states in
+ten slots, reset, take screenshots, and change video, controls and system
+settings, including remapping the keyboard and gamepad and choosing your
+System Card files. The menu works with the keyboard (arrows, Enter, Esc),
+a gamepad (d-pad, South to choose, East to go back) or the mouse. Changes
+are saved to the settings file straight away.
 
 `.sgx` files run as SuperGrafx, `.cue` and `.chd` files as CD-ROM² games
 (see `system_card` below), everything else as PC Engine. To make a `.chd`,
 use MAME's `chdman createcd -i game.cue -o game.chd` (Homebrew: `rom-tools`). Files tagged
 `(USA)` run as a TurboGrafx-16 (US cards refuse to run on a Japanese console);
 untagged files are checked for a region test in their boot code.
+
+Default controls (change them under Controls in the menu):
 
 | Pad | Keyboard | Gamepad |
 |---|---|---|
@@ -118,10 +130,11 @@ untagged files are checked for a region test in their boot code.
 | F2 | Screenshot |
 | F6 / F8 / F9 | Scale mode (fit / integer), filter (nearest / linear), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
-| F1 | Show these keys in the title bar |
-| Esc | Quit |
+| F1 | Show a short key reminder |
+| Esc | Menu |
 
-Drop a file on the window to load it. Status messages appear in the title bar.
+Drop a file on the window to load it. Quit from the menu, with Cmd+Q, or
+by closing the window.
 
 ### Settings and saved files
 
@@ -131,10 +144,13 @@ on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, region (auto / japan / usa),
-  multitap, backup RAM, and `system_card` (plus optionally
-  `system_card_us`, used for discs tagged `(USA)`): the System Card images
-  CD games run with. Use a Super System Card (3.0) to play Super CD-ROM²
-  games too. Written with commented defaults on first run.
+  multitap, 6-button pads, backup RAM, Arcade Card, the controls, and
+  `system_card` (plus optionally `system_card_us`, used for discs tagged
+  `(USA)`): the System Card images CD games run with. Use a Super System
+  Card (3.0) to play Super CD-ROM² games too. Written with commented
+  defaults on first run; the menu updates it in place and keeps your
+  comments.
+- `recent.txt`: the last ten games opened.
 - `saves/`: backup RAM per game (`<game>.brm`), written whenever a game
   changes it and on exit.
 - `states/`: save states (`<game>.<slot>.state`). States are tied to the

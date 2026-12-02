@@ -9,11 +9,64 @@
 //! A data directory from before the rename (`supergrafx`) is moved to the
 //! new location on first start.
 //!
-//! It holds `settings.txt`, `saves/` (backup RAM), `states/` and
-//! `screenshots/`. The settings file is `key = value` lines; `#` starts a
-//! comment. A commented default is written on first run.
+//! It holds `settings.txt`, `recent.txt`, `saves/` (backup RAM), `states/`
+//! and `screenshots/`. The settings file is `key = value` lines; `#` starts
+//! a comment. A commented default is written on first run. Changes made in
+//! the menu are written back by updating those lines, keeping comments.
 
+use posthu_core::joypad::buttons;
 use std::path::{Path, PathBuf};
+
+/// The pad's buttons: setting-name suffix, display name, button bit.
+pub const PAD_BUTTONS: [(&str, &str, u16); 12] = [
+    ("up", "Up", buttons::UP),
+    ("down", "Down", buttons::DOWN),
+    ("left", "Left", buttons::LEFT),
+    ("right", "Right", buttons::RIGHT),
+    ("i", "I", buttons::I),
+    ("ii", "II", buttons::II),
+    ("select", "Select", buttons::SELECT),
+    ("run", "Run", buttons::RUN),
+    ("iii", "III", buttons::III),
+    ("iv", "IV", buttons::IV),
+    ("v", "V", buttons::V),
+    ("vi", "VI", buttons::VI),
+];
+
+/// Default keyboard keys (SDL key names) for [`PAD_BUTTONS`].
+pub const DEFAULT_KEYS: [&str; 12] = [
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "X",
+    "Z",
+    "Right Shift, Backspace",
+    "Return",
+    "A",
+    "S",
+    "D",
+    "F",
+];
+
+/// Default gamepad buttons for [`PAD_BUTTONS`] (names from `input`).
+pub const DEFAULT_PAD: [&str; 12] = [
+    "DPad Up",
+    "DPad Down",
+    "DPad Left",
+    "DPad Right",
+    "East",
+    "South",
+    "Back",
+    "Start",
+    "West",
+    "North",
+    "Left Shoulder",
+    "Right Shoulder",
+];
+
+/// Games kept in the recent list.
+pub const RECENT_GAMES: usize = 10;
 
 pub const DEFAULT_SETTINGS: &str = "\
 # PostHu-SGX settings. Lines are `key = value`; `#` starts a comment.
@@ -50,6 +103,36 @@ arcade_card = true
 # used for discs tagged (USA). Paths may be relative to this folder.
 # system_card = bios/Super CD-ROM System (Japan) (v3.0).pce
 # system_card_us = bios/TurboGrafx CD Super System Card (USA) (v3.0).pce
+
+# Controls: the keys and gamepad buttons for each pad button, several
+# separated by commas. Keys use SDL's names; gamepad buttons are DPad Up,
+# DPad Down, DPad Left, DPad Right, South, East, West, North, Back, Start,
+# Left Shoulder, Right Shoulder, Left Stick, Misc. The left stick always
+# works as the d-pad. Easiest to change from the menu (Esc).
+key_up = Up
+key_down = Down
+key_left = Left
+key_right = Right
+key_i = X
+key_ii = Z
+key_select = Right Shift, Backspace
+key_run = Return
+key_iii = A
+key_iv = S
+key_v = D
+key_vi = F
+pad_up = DPad Up
+pad_down = DPad Down
+pad_left = DPad Left
+pad_right = DPad Right
+pad_i = East
+pad_ii = South
+pad_select = Back
+pad_run = Start
+pad_iii = West
+pad_iv = North
+pad_v = Left Shoulder
+pad_vi = Right Shoulder
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +172,10 @@ pub struct Settings {
     pub arcade_card: bool,
     pub system_card: Option<PathBuf>,
     pub system_card_us: Option<PathBuf>,
+    /// Keyboard keys and gamepad buttons for each of [`PAD_BUTTONS`], as
+    /// comma-separated names.
+    pub keys: [String; 12],
+    pub pad: [String; 12],
 }
 
 impl Default for Settings {
@@ -104,6 +191,8 @@ impl Default for Settings {
             arcade_card: true,
             system_card: None,
             system_card_us: None,
+            keys: DEFAULT_KEYS.map(String::from),
+            pad: DEFAULT_PAD.map(String::from),
         }
     }
 }
@@ -194,6 +283,12 @@ impl Settings {
                     s.system_card_us = Some(PathBuf::from(raw_value));
                     Some(())
                 }
+                k if binding_slot(k).is_some() => {
+                    let (pad, i) = binding_slot(k).expect("checked");
+                    let list = if pad { &mut s.pad } else { &mut s.keys };
+                    list[i] = raw_value.to_string();
+                    Some(())
+                }
                 _ => {
                     warnings.push(format!("line {}: unknown setting `{key}`", n + 1));
                     continue;
@@ -205,6 +300,175 @@ impl Settings {
         }
         (s, warnings)
     }
+
+    /// Every setting as it is written in the file.
+    pub fn pairs(&self) -> Vec<(String, String)> {
+        let on = |b: bool| if b { "true" } else { "false" }.to_string();
+        let mut p = vec![
+            (
+                "scale".into(),
+                match self.scale {
+                    Scale::Fit => "fit",
+                    Scale::Integer => "integer",
+                }
+                .into(),
+            ),
+            (
+                "aspect".into(),
+                match self.aspect {
+                    Aspect::Tv => "4:3",
+                    Aspect::Square => "square",
+                }
+                .into(),
+            ),
+            (
+                "filter".into(),
+                match self.filter {
+                    Filter::Nearest => "nearest",
+                    Filter::Linear => "linear",
+                }
+                .into(),
+            ),
+            (
+                "region".into(),
+                match self.region {
+                    RegionSetting::Auto => "auto",
+                    RegionSetting::Japan => "japan",
+                    RegionSetting::Usa => "usa",
+                }
+                .into(),
+            ),
+            ("multitap".into(), on(self.multitap)),
+            ("backup_ram".into(), on(self.backup_ram)),
+            ("six_button".into(), on(self.six_button)),
+            ("arcade_card".into(), on(self.arcade_card)),
+        ];
+        for (key, path) in [
+            ("system_card", &self.system_card),
+            ("system_card_us", &self.system_card_us),
+        ] {
+            if let Some(path) = path {
+                p.push((key.into(), path.display().to_string()));
+            }
+        }
+        for (i, (name, _, _)) in PAD_BUTTONS.iter().enumerate() {
+            p.push((format!("key_{name}"), self.keys[i].clone()));
+        }
+        for (i, (name, _, _)) in PAD_BUTTONS.iter().enumerate() {
+            p.push((format!("pad_{name}"), self.pad[i].clone()));
+        }
+        p
+    }
+
+    /// Binds `name` to pad button `index` alone, removing it from the
+    /// other buttons.
+    pub fn bind(&mut self, gamepad: bool, index: usize, name: &str) {
+        let list = if gamepad {
+            &mut self.pad
+        } else {
+            &mut self.keys
+        };
+        for (i, entry) in list.iter_mut().enumerate() {
+            if i == index {
+                *entry = name.to_string();
+            } else {
+                *entry = split_names(entry)
+                    .filter(|n| !n.eq_ignore_ascii_case(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+            }
+        }
+    }
+}
+
+/// The comma-separated names in a binding.
+pub fn split_names(list: &str) -> impl Iterator<Item = &str> {
+    list.split(',').map(str::trim).filter(|n| !n.is_empty())
+}
+
+/// `key_<button>` → (false, index); `pad_<button>` → (true, index).
+fn binding_slot(key: &str) -> Option<(bool, usize)> {
+    let (pad, button) = if let Some(b) = key.strip_prefix("key_") {
+        (false, b)
+    } else {
+        (true, key.strip_prefix("pad_")?)
+    };
+    let i = PAD_BUTTONS.iter().position(|(n, _, _)| *n == button)?;
+    Some((pad, i))
+}
+
+/// `text` with the settings that differ from it changed to `settings`:
+/// a line setting the key is replaced (or a commented-out example of it),
+/// else the setting is appended. Comments and order are kept.
+pub fn update_settings_text(text: &str, settings: &Settings) -> String {
+    let (old, _) = Settings::parse(text);
+    let old_pairs = old.pairs();
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let key_of = |line: &str, commented: bool| -> Option<String> {
+        let mut l = line.trim();
+        if commented {
+            l = l.strip_prefix('#')?.trim_start();
+        } else {
+            l = l.split('#').next()?;
+        }
+        let (k, _) = l.split_once('=')?;
+        Some(k.trim().to_string())
+    };
+    for (key, value) in settings.pairs() {
+        if old_pairs.iter().any(|(k, v)| *k == key && *v == value) {
+            continue;
+        }
+        let new_line = format!("{key} = {value}");
+        let active = lines
+            .iter()
+            .rposition(|l| key_of(l, false).as_deref() == Some(key.as_str()));
+        let example = || {
+            lines
+                .iter()
+                .position(|l| key_of(l, true).as_deref() == Some(key.as_str()))
+        };
+        match active.or_else(example) {
+            Some(i) => lines[i] = new_line,
+            None => lines.push(new_line),
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Writes changed settings into `settings.txt` (see [`update_settings_text`]).
+pub fn save_settings(dir: &Path, settings: &Settings) -> Result<(), String> {
+    let path = dir.join("settings.txt");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_SETTINGS.to_string());
+    let _ = std::fs::create_dir_all(dir);
+    std::fs::write(&path, update_settings_text(&text, settings))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The recently played games, most recent first.
+pub fn load_recent(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(dir.join("recent.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(PathBuf::from)
+        .take(RECENT_GAMES)
+        .collect()
+}
+
+/// Moves `game` to the front of the recent list and saves it.
+pub fn add_recent(dir: &Path, recent: &mut Vec<PathBuf>, game: &Path) {
+    let game = std::fs::canonicalize(game).unwrap_or_else(|_| game.to_path_buf());
+    recent.retain(|p| *p != game);
+    recent.insert(0, game);
+    recent.truncate(RECENT_GAMES);
+    let text: String = recent
+        .iter()
+        .map(|p| format!("{}\n", p.display()))
+        .collect();
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join("recent.txt"), text);
 }
 
 /// The option whose name matches `value`.
@@ -334,5 +598,47 @@ mod tests {
         assert_eq!(s.region, RegionSetting::Usa);
         assert_eq!(s.aspect, Aspect::Tv, "bad value keeps the default");
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn updates_keep_comments_and_replace_examples() {
+        let mut s = Settings {
+            scale: Scale::Integer,
+            system_card: Some(PathBuf::from("/cards/super.pce")),
+            ..Settings::default()
+        };
+        s.bind(false, 4, "Space");
+        let text = update_settings_text(DEFAULT_SETTINGS, &s);
+        assert!(text.contains("\nscale = integer\n"));
+        assert!(
+            text.contains("\nsystem_card = /cards/super.pce\n"),
+            "example replaced"
+        );
+        assert!(
+            text.contains("# system_card_us = bios/"),
+            "other example kept"
+        );
+        assert!(text.contains("\nkey_i = Space\n"));
+        assert!(text.contains("# How the picture fills the window"));
+        assert_eq!(text.lines().count(), DEFAULT_SETTINGS.lines().count());
+        assert_eq!(Settings::parse(&text).0, s);
+        // A short file keeps its lines and gets only the change appended.
+        let short = "# mine\nfilter = linear\n";
+        let mut s = Settings::parse(short).0;
+        s.scale = Scale::Integer;
+        assert_eq!(
+            update_settings_text(short, &s),
+            "# mine\nfilter = linear\nscale = integer\n"
+        );
+    }
+
+    #[test]
+    fn binding_moves_a_key_between_buttons() {
+        let mut s = Settings::default();
+        s.bind(false, 0, "Backspace");
+        assert_eq!(s.keys[0], "Backspace");
+        assert_eq!(s.keys[6], "Right Shift", "taken from Select");
+        s.bind(true, 5, "East");
+        assert_eq!((s.pad[4].as_str(), s.pad[5].as_str()), ("", "East"));
     }
 }

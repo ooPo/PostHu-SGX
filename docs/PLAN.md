@@ -49,5 +49,9 @@
    versions of the test discs.
 10. **Arcade Card and 6-button pad** ✅ All 9 test discs run; PadTest
     recognises the Avenue Pad 6.
-11. **Next:** a CD sweep; accuracy follow-ups; app usability. CI waits until
+11. **App usability** ✅ In-window menu (keyboard, gamepad, mouse) with
+    native file picker, recent games, state slots with ages, video,
+    control and system settings saved back into `settings.txt`; key and
+    gamepad remapping; on-screen messages; starts without a game.
+12. **Next:** a CD sweep; accuracy follow-ups; rewind; CRT filter. CI waits until
     the repository is public (Linux and macOS, CPU vectors cached and pinned).

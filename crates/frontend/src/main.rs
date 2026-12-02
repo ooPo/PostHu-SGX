@@ -1,37 +1,47 @@
 //! PostHu-SGX: SDL3 desktop app.
 //!
-//!   posthu-sgx <card image (.pce/.sgx) or CD image (.cue/.chd)>
+//!   posthu-sgx [card image (.pce/.sgx) or CD image (.cue/.chd)]
 //!
-//! Dropping a file on the window loads it. CD images run with the System
-//! Card set in the settings file. Settings, backup RAM,
+//! Without a file the menu opens to choose one; dropping a file on the
+//! window also loads it. Esc (or a gamepad's Guide button or right-stick
+//! click) opens the menu: open and recent games, save states, reset,
+//! screenshots, and video, control (including remapping) and system
+//! settings, which are saved to the settings file. Settings, backup RAM,
 //! save states and screenshots live in the data directory (see `config`).
 //!
-//! Pad (keyboard): arrow keys, X = I, Z = II, Right Shift or Backspace =
-//! Select, Enter = Run. A connected gamepad also works: d-pad or left stick,
-//! East (B/○) = I, South (A/×) = II, Back = Select, Start = Run.
-//! With a 6-button pad (setting `six_button`), III-VI are A, S, D, F on the
-//! keyboard and West, North and the two shoulder buttons on a gamepad.
+//! Default pad keys: arrow keys, X = I, Z = II, Right Shift or Backspace =
+//! Select, Enter = Run; with a 6-button pad, A, S, D, F = III-VI. Gamepad:
+//! d-pad or left stick, East (B/○) = I, South (A/×) = II, Back = Select,
+//! Start = Run; West, North and the shoulder buttons = III-VI.
 //!
-//! Keys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
+//! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, F3 reset, F2 screenshot, F6 scale mode,
-//! F8 filter, F9 aspect, F11 fullscreen, F1 key help, Esc quit.
+//! F8 filter, F9 aspect, F11 fullscreen, F1 key help, Esc menu.
 
 mod config;
+mod font;
+mod input;
+mod menu;
 
-use config::{Aspect, Filter, RegionSetting, Scale, Settings};
+use config::{Aspect, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings};
+use font::{Font, Surface};
+use input::Bindings;
+use menu::{Action, Menu, Nav, Opt, Page};
 use posthu_core::cart::Region;
-use posthu_core::joypad::buttons;
 use posthu_core::psg::SAMPLE_RATE;
 use posthu_core::{Cartridge, System, png};
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
+use sdl3::dialog::{DialogFileFilter, show_open_file_dialog};
 use sdl3::event::Event;
-use sdl3::gamepad::{Axis, Button, Gamepad};
-use sdl3::keyboard::{KeyboardState, Keycode, Scancode};
+use sdl3::gamepad::{Button, Gamepad};
+use sdl3::keyboard::{Keycode, Scancode};
+use sdl3::mouse::MouseButton;
 use sdl3::pixels::{Color, PixelFormat};
-use sdl3::render::{FRect, ScaleMode, Texture, TextureCreator};
-use sdl3::video::WindowContext;
+use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
+use sdl3::video::{FullscreenType, Window, WindowContext};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Frame rate of the PC Engine: 21.477 MHz master clock / (1365 × 263) ≈ 59.826 Hz.
@@ -44,22 +54,14 @@ const AUDIO_QUEUE_FRAMES: usize = 2400;
 const FAST_FORWARD_FRAMES: usize = 4;
 /// How often backup RAM is written to disk when it has changed.
 const BRAM_SAVE_INTERVAL: u64 = 120;
-/// How long a status message stays in the title bar.
-const MESSAGE_TIME: Duration = Duration::from_secs(2);
-/// Left stick deflection that counts as a direction.
-const STICK_THRESHOLD: i16 = 16_000;
+/// How long a status message stays on screen.
+const MESSAGE_TIME: Duration = Duration::from_secs(3);
 
-const HELP: &str = "F5 save · F7 load · 0-9 slot · P pause · Tab fast · F3 reset · \
-                    F2 shot · F6 scale · F8 filter · F9 aspect · F11 full";
+const HELP: &str = "Esc menu  F5/F7 save/load  P pause  Tab fast";
 
 fn main() -> ExitCode {
-    let Some(path) = std::env::args().nth(1) else {
-        eprintln!(
-            "usage: posthu-sgx <card image (.pce/.sgx) or CD image (.cue/.chd)>\n\nkeys: {HELP}"
-        );
-        return ExitCode::FAILURE;
-    };
-    match run(Path::new(&path)) {
+    let path = std::env::args().nth(1).map(PathBuf::from);
+    match run(path.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("{msg}");
@@ -120,67 +122,6 @@ impl Audio {
     }
 }
 
-// --- input ----------------------------------------------------------------------
-
-const KEY_MAP: [(Scancode, u16); 13] = [
-    (Scancode::Up, buttons::UP),
-    (Scancode::Down, buttons::DOWN),
-    (Scancode::Left, buttons::LEFT),
-    (Scancode::Right, buttons::RIGHT),
-    (Scancode::X, buttons::I),
-    (Scancode::Z, buttons::II),
-    (Scancode::RShift, buttons::SELECT),
-    (Scancode::Backspace, buttons::SELECT),
-    (Scancode::Return, buttons::RUN),
-    (Scancode::A, buttons::III),
-    (Scancode::S, buttons::IV),
-    (Scancode::D, buttons::V),
-    (Scancode::F, buttons::VI),
-];
-
-const PAD_MAP: [(Button, u16); 12] = [
-    (Button::DPadUp, buttons::UP),
-    (Button::DPadDown, buttons::DOWN),
-    (Button::DPadLeft, buttons::LEFT),
-    (Button::DPadRight, buttons::RIGHT),
-    (Button::East, buttons::I),
-    (Button::South, buttons::II),
-    (Button::Back, buttons::SELECT),
-    (Button::Start, buttons::RUN),
-    (Button::West, buttons::III),
-    (Button::North, buttons::IV),
-    (Button::LeftShoulder, buttons::V),
-    (Button::RightShoulder, buttons::VI),
-];
-
-fn keyboard_buttons(keys: &KeyboardState) -> u16 {
-    KEY_MAP
-        .iter()
-        .filter(|(key, _)| keys.is_scancode_pressed(*key))
-        .fold(0, |pressed, (_, button)| pressed | button)
-}
-
-fn gamepad_buttons(pad: &Gamepad) -> u16 {
-    let mut pressed = PAD_MAP
-        .iter()
-        .filter(|(b, _)| pad.button(*b))
-        .fold(0, |pressed, (_, button)| pressed | button);
-    let (x, y) = (pad.axis(Axis::LeftX), pad.axis(Axis::LeftY));
-    if x < -STICK_THRESHOLD {
-        pressed |= buttons::LEFT;
-    }
-    if x > STICK_THRESHOLD {
-        pressed |= buttons::RIGHT;
-    }
-    if y < -STICK_THRESHOLD {
-        pressed |= buttons::UP;
-    }
-    if y > STICK_THRESHOLD {
-        pressed |= buttons::DOWN;
-    }
-    pressed
-}
-
 // --- the loaded game ----------------------------------------------------------------
 
 /// A running game and where its files go.
@@ -194,11 +135,7 @@ impl Session {
     fn load(path: &Path, settings: &Settings, data_dir: &Path) -> Result<Self, String> {
         let mut system = if posthu_core::disc::is_disc_image(path) {
             let card = settings.system_card_for(path, data_dir).ok_or_else(|| {
-                format!(
-                    "{}: CD games need a System Card; set system_card in {}",
-                    path.display(),
-                    data_dir.join("settings.txt").display()
-                )
+                "CD games need a System Card: choose one under System".to_string()
             })?;
             System::open_cd(&card, path)?
         } else {
@@ -356,14 +293,107 @@ impl<'a> Screen<'a> {
     }
 }
 
+/// The menu and messages, drawn at a low resolution and scaled up with
+/// sharp pixels over the game.
+struct Overlay<'a> {
+    creator: &'a TextureCreator<WindowContext>,
+    texture: Option<Texture<'a>>,
+    surface: Surface,
+    font: Font,
+    bytes: Vec<u8>,
+    /// Output pixels per overlay pixel.
+    scale: u32,
+    /// Where the menu's rows were drawn, for the mouse.
+    hits: menu::Hits,
+}
+
+impl<'a> Overlay<'a> {
+    fn begin(&mut self, out: (u32, u32)) {
+        self.scale = (out.1 / 240).max(1);
+        self.surface
+            .reset((out.0 / self.scale) as i32, (out.1 / self.scale) as i32);
+    }
+
+    fn present(&mut self, canvas: &mut Canvas<Window>) -> Result<(), String> {
+        let (w, h) = (self.surface.width as u32, self.surface.height as u32);
+        if self
+            .texture
+            .as_ref()
+            .is_none_or(|t| (t.width(), t.height()) != (w, h))
+        {
+            let mut tex = self
+                .creator
+                .create_texture_streaming(PixelFormat::ARGB8888, w, h)
+                .map_err(|e| e.to_string())?;
+            tex.set_scale_mode(ScaleMode::Nearest);
+            tex.set_blend_mode(BlendMode::Blend);
+            self.texture = Some(tex);
+        }
+        let tex = self.texture.as_mut().expect("created above");
+        self.bytes.clear();
+        self.bytes
+            .extend(self.surface.pixels.iter().flat_map(|p| p.to_ne_bytes()));
+        tex.update(None, &self.bytes, w as usize * 4)
+            .map_err(|e| e.to_string())?;
+        let rect = FRect::new(0.0, 0.0, (w * self.scale) as f32, (h * self.scale) as f32);
+        canvas.copy(tex, None, rect).map_err(|e| e.to_string())
+    }
+
+    /// The menu row under a point in output pixels.
+    fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        let (x, y) = (
+            (x / self.scale as f32) as i32,
+            (y / self.scale as f32) as i32,
+        );
+        self.hits
+            .iter()
+            .position(|&(rx, ry, rw, rh)| x >= rx && x < rx + rw && y >= ry && y < ry + rh)
+    }
+}
+
 // --- main loop ------------------------------------------------------------------------------
+
+/// What a file dialog was opened for.
+#[derive(Clone, Copy)]
+enum Pick {
+    Game,
+    /// The Japanese (false) or USA (true) System Card.
+    SystemCard(bool),
+}
+
+/// "5 min ago" etc. for a file's modification time; None if missing.
+fn age(path: &Path) -> Option<String> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let secs = modified.elapsed().map_or(0, |d| d.as_secs());
+    Some(match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86_400 => format!("{} h ago", secs / 3600),
+        _ => format!("{} days ago", secs / 86_400),
+    })
+}
+
+fn is_fullscreen(canvas: &Canvas<Window>) -> bool {
+    canvas.window().fullscreen_state() != FullscreenType::Off
+}
+
+/// Where file dialogs send what was chosen.
+type Picks = (
+    mpsc::Sender<(Pick, PathBuf)>,
+    mpsc::Receiver<(Pick, PathBuf)>,
+);
 
 /// Everything the main loop changes besides the game itself.
 struct App {
     settings: Settings,
+    bindings: Bindings,
+    data_dir: PathBuf,
     slot: u8,
     paused: bool,
     message: Option<(String, Instant)>,
+    menu: Menu,
+    recent: Vec<PathBuf>,
+    picks: Picks,
 }
 
 impl App {
@@ -373,7 +403,8 @@ impl App {
         self.message = Some((text, Instant::now()));
     }
 
-    fn title(&mut self, session: &Session) -> String {
+    /// The message to show, if one is still current.
+    fn current_message(&mut self) -> Option<&str> {
         if self
             .message
             .as_ref()
@@ -381,121 +412,407 @@ impl App {
         {
             self.message = None;
         }
-        let mut title = format!("{} — {}", session.name, session.system.model());
-        if self.paused {
-            title.push_str(" — paused");
-        }
-        if let Some((text, _)) = &self.message {
-            title.push_str(" — ");
-            title.push_str(text);
-        }
-        title.push_str(" — PostHu-SGX");
-        title
+        self.message.as_ref().map(|(t, _)| t.as_str())
     }
 
-    /// Handles a hotkey; returns false for keys that are not hotkeys.
-    fn hotkey(&mut self, key: Keycode, session: &mut Session, audio: Option<&Audio>) -> bool {
-        let digit = |k: Keycode| {
-            [
-                Keycode::_0,
-                Keycode::_1,
-                Keycode::_2,
-                Keycode::_3,
-                Keycode::_4,
-                Keycode::_5,
-                Keycode::_6,
-                Keycode::_7,
-                Keycode::_8,
-                Keycode::_9,
-            ]
-            .iter()
-            .position(|&d| d == k)
-        };
-        match key {
-            Keycode::F1 => self.say(HELP),
-            Keycode::F2 => match session.screenshot() {
-                Ok(path) => self.say(format!("screenshot {}", path.display())),
-                Err(e) => self.say(e),
-            },
-            Keycode::F3 => {
-                session.save_bram();
-                session.system.reset();
-                self.say("reset");
+    fn title(&self, session: Option<&Session>) -> String {
+        match session {
+            Some(s) if self.paused => {
+                format!("{} — {} — paused — PostHu-SGX", s.name, s.system.model())
             }
-            Keycode::F5 => match session.save_state(self.slot) {
-                Ok(()) => self.say(format!("saved state {}", self.slot)),
-                Err(e) => self.say(e),
-            },
-            Keycode::F7 => match session.load_state(self.slot) {
-                Ok(()) => {
-                    if let Some(audio) = audio {
-                        audio.clear();
-                    }
-                    self.say(format!("loaded state {}", self.slot));
-                }
-                Err(e) => self.say(e),
-            },
-            Keycode::F6 => {
-                self.settings.scale = match self.settings.scale {
-                    Scale::Fit => Scale::Integer,
-                    Scale::Integer => Scale::Fit,
-                };
-                self.say(format!("scale: {:?}", self.settings.scale).to_lowercase());
-            }
-            Keycode::F8 => {
-                self.settings.filter = match self.settings.filter {
-                    Filter::Nearest => Filter::Linear,
-                    Filter::Linear => Filter::Nearest,
-                };
-                self.say(format!("filter: {:?}", self.settings.filter).to_lowercase());
-            }
-            Keycode::F9 => {
-                self.settings.aspect = match self.settings.aspect {
-                    Aspect::Tv => Aspect::Square,
-                    Aspect::Square => Aspect::Tv,
-                };
-                self.say(match self.settings.aspect {
-                    Aspect::Tv => "aspect: 4:3",
-                    Aspect::Square => "aspect: square pixels",
-                });
-            }
-            Keycode::P => {
-                self.paused = !self.paused;
+            Some(s) => format!("{} — {} — PostHu-SGX", s.name, s.system.model()),
+            None => "PostHu-SGX".to_string(),
+        }
+    }
+
+    /// Writes the settings file and applies new bindings.
+    fn settings_changed(&mut self) {
+        if let Err(e) = config::save_settings(&self.data_dir, &self.settings) {
+            self.say(e);
+        }
+        let (bindings, warnings) = Bindings::new(&self.settings);
+        self.bindings = bindings;
+        for w in warnings {
+            self.say(w);
+        }
+    }
+
+    fn load_game(&mut self, session: &mut Option<Session>, path: &Path, audio: Option<&Audio>) {
+        if let Some(old) = session {
+            old.save_bram();
+        }
+        match Session::load(path, &self.settings, &self.data_dir) {
+            Ok(s) => {
+                config::add_recent(&self.data_dir, &mut self.recent, path);
+                *session = Some(s);
+                self.paused = false;
+                self.menu.close();
                 if let Some(audio) = audio {
                     audio.clear();
                 }
             }
-            k => match digit(k) {
+            Err(msg) => self.say(msg),
+        }
+    }
+
+    /// Opens a file dialog; the choice arrives through `picks`.
+    fn pick_file(&mut self, pick: Pick, window: &Window) {
+        let filters: &[DialogFileFilter] = match pick {
+            Pick::Game => &[
+                DialogFileFilter {
+                    name: "PC Engine games",
+                    pattern: "pce;sgx;cue;chd",
+                },
+                DialogFileFilter {
+                    name: "All files",
+                    pattern: "*",
+                },
+            ],
+            Pick::SystemCard(_) => &[
+                DialogFileFilter {
+                    name: "System Card",
+                    pattern: "pce",
+                },
+                DialogFileFilter {
+                    name: "All files",
+                    pattern: "*",
+                },
+            ],
+        };
+        let start = match pick {
+            Pick::Game => self
+                .recent
+                .first()
+                .and_then(|p| p.parent())
+                .map(Path::to_path_buf),
+            Pick::SystemCard(_) => None,
+        };
+        let tx = self.picks.0.clone();
+        let result = show_open_file_dialog(
+            filters,
+            start,
+            false,
+            window,
+            Box::new(move |result, _| {
+                if let Some(path) = result.ok().and_then(|p| p.into_iter().next()) {
+                    let _ = tx.send((pick, path));
+                }
+            }),
+        );
+        if let Err(e) = result {
+            self.say(e.to_string());
+        }
+    }
+
+    fn handle_pick(
+        &mut self,
+        pick: Pick,
+        path: PathBuf,
+        session: &mut Option<Session>,
+        audio: Option<&Audio>,
+    ) {
+        match pick {
+            Pick::Game => self.load_game(session, &path, audio),
+            Pick::SystemCard(us) => {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                if us {
+                    self.settings.system_card_us = Some(path);
+                } else {
+                    self.settings.system_card = Some(path);
+                }
+                self.settings_changed();
+                self.say(format!("System Card: {name}"));
+            }
+        }
+    }
+
+    fn toggle(&mut self, opt: Opt, session: &mut Option<Session>) {
+        let s = &mut self.settings;
+        let system = session.as_mut().map(|s| &mut s.system);
+        let next_game = "applies to the next game loaded";
+        let note = match opt {
+            Opt::Scale => {
+                s.scale = match s.scale {
+                    Scale::Fit => Scale::Integer,
+                    Scale::Integer => Scale::Fit,
+                };
+                format!("scale: {:?}", s.scale).to_lowercase()
+            }
+            Opt::Aspect => {
+                s.aspect = match s.aspect {
+                    Aspect::Tv => Aspect::Square,
+                    Aspect::Square => Aspect::Tv,
+                };
+                match s.aspect {
+                    Aspect::Tv => "aspect: 4:3".into(),
+                    Aspect::Square => "aspect: square pixels".into(),
+                }
+            }
+            Opt::Filter => {
+                s.filter = match s.filter {
+                    Filter::Nearest => Filter::Linear,
+                    Filter::Linear => Filter::Nearest,
+                };
+                match s.filter {
+                    Filter::Nearest => "filter: sharp".into(),
+                    Filter::Linear => "filter: smooth".into(),
+                }
+            }
+            Opt::SixButton => {
+                s.six_button = !s.six_button;
+                if let Some(sys) = system {
+                    sys.set_six_button(s.six_button);
+                }
+                String::new()
+            }
+            Opt::Multitap => {
+                s.multitap = !s.multitap;
+                if let Some(sys) = system {
+                    sys.set_multitap(s.multitap);
+                }
+                String::new()
+            }
+            Opt::Region => {
+                s.region = match s.region {
+                    RegionSetting::Auto => RegionSetting::Japan,
+                    RegionSetting::Japan => RegionSetting::Usa,
+                    RegionSetting::Usa => RegionSetting::Auto,
+                };
+                format!("region {next_game}")
+            }
+            Opt::BackupRam => {
+                s.backup_ram = !s.backup_ram;
+                format!("backup RAM {next_game}")
+            }
+            Opt::ArcadeCard => {
+                s.arcade_card = !s.arcade_card;
+                format!("Arcade Card {next_game}")
+            }
+        };
+        self.settings_changed();
+        // In the menu the new value is visible; only say when it waits.
+        let waits = note.contains(next_game) && session.is_some();
+        if !note.is_empty() && (!self.menu.open || waits) {
+            self.say(note);
+        }
+    }
+
+    /// Carries out a menu choice or hotkey; returns true to quit.
+    fn act(
+        &mut self,
+        action: Action,
+        session: &mut Option<Session>,
+        canvas: &mut Canvas<Window>,
+        audio: Option<&Audio>,
+    ) -> bool {
+        match action {
+            Action::Quit => return true,
+            Action::Open => self.pick_file(Pick::Game, canvas.window()),
+            Action::SystemCard(us) => self.pick_file(Pick::SystemCard(us), canvas.window()),
+            Action::Recent(i) => {
+                if let Some(path) = self.recent.get(i).cloned() {
+                    self.load_game(session, &path, audio);
+                }
+            }
+            Action::Toggle(opt) => self.toggle(opt, session),
+            Action::Fullscreen => {
+                let full = is_fullscreen(canvas);
+                let _ = canvas.window_mut().set_fullscreen(!full);
+            }
+            Action::DefaultBindings(pad) => {
+                if pad {
+                    self.settings.pad = DEFAULT_PAD.map(String::from);
+                } else {
+                    self.settings.keys = DEFAULT_KEYS.map(String::from);
+                }
+                self.settings_changed();
+            }
+            Action::Page(_) | Action::Bind(..) | Action::Back | Action::Nothing => {}
+            Action::Resume
+            | Action::SaveState(_)
+            | Action::LoadState(_)
+            | Action::Reset
+            | Action::Screenshot => {
+                let Some(s) = session.as_mut() else {
+                    return false;
+                };
+                self.menu.close();
+                match action {
+                    Action::SaveState(n) => {
+                        self.slot = n;
+                        match s.save_state(n) {
+                            Ok(()) => self.say(format!("saved state {n}")),
+                            Err(e) => self.say(e),
+                        }
+                    }
+                    Action::LoadState(n) => {
+                        self.slot = n;
+                        match s.load_state(n) {
+                            Ok(()) => {
+                                if let Some(audio) = audio {
+                                    audio.clear();
+                                }
+                                self.say(format!("loaded state {n}"));
+                            }
+                            Err(e) => self.say(e),
+                        }
+                    }
+                    Action::Reset => {
+                        s.save_bram();
+                        s.system.reset();
+                        self.say("reset");
+                    }
+                    Action::Screenshot => match s.screenshot() {
+                        Ok(path) => {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            self.say(format!("screenshot {name}"));
+                        }
+                        Err(e) => self.say(e),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// The menu's current page, with live values.
+    fn menu_items(&self, session: Option<&Session>, fullscreen: bool) -> Vec<menu::Item> {
+        let page = self.menu.page();
+        let ages: Vec<Option<String>> = match (page, session) {
+            (Page::Save | Page::Load, Some(s)) => (0..10).map(|n| age(&s.state_path(n))).collect(),
+            _ => Vec::new(),
+        };
+        menu::items(
+            page,
+            &menu::View {
+                settings: &self.settings,
+                has_game: session.is_some(),
+                fullscreen,
+                slot: self.slot,
+                slot_ages: &ages,
+                recent: &self.recent,
+            },
+        )
+    }
+
+    /// Moves around the menu; returns true to quit.
+    fn navigate(
+        &mut self,
+        nav: Nav,
+        session: &mut Option<Session>,
+        canvas: &mut Canvas<Window>,
+        audio: Option<&Audio>,
+    ) -> bool {
+        let items = self.menu_items(session.as_ref(), is_fullscreen(canvas));
+        match self.menu.navigate(nav, &items) {
+            Some(action) => self.act(action, session, canvas, audio),
+            None => false,
+        }
+    }
+
+    /// A key or gamepad button chosen while binding; `None` cancels.
+    fn finish_binding(&mut self, name: Option<String>) {
+        if let Some((pad, i)) = self.menu.capture.take()
+            && let Some(name) = name
+        {
+            self.settings.bind(pad, i, &name);
+            self.settings_changed();
+        }
+    }
+
+    /// Handles a hotkey (menu closed); returns false for other keys.
+    fn hotkey(
+        &mut self,
+        key: Keycode,
+        session: &mut Option<Session>,
+        canvas: &mut Canvas<Window>,
+        audio: Option<&Audio>,
+    ) -> bool {
+        let digits = [
+            Keycode::_0,
+            Keycode::_1,
+            Keycode::_2,
+            Keycode::_3,
+            Keycode::_4,
+            Keycode::_5,
+            Keycode::_6,
+            Keycode::_7,
+            Keycode::_8,
+            Keycode::_9,
+        ];
+        let action = match key {
+            Keycode::F1 => {
+                self.say(HELP);
+                return true;
+            }
+            Keycode::F2 => Action::Screenshot,
+            Keycode::F3 => Action::Reset,
+            Keycode::F5 => Action::SaveState(self.slot),
+            Keycode::F7 => Action::LoadState(self.slot),
+            Keycode::F6 => Action::Toggle(Opt::Scale),
+            Keycode::F8 => Action::Toggle(Opt::Filter),
+            Keycode::F9 => Action::Toggle(Opt::Aspect),
+            Keycode::F11 => Action::Fullscreen,
+            Keycode::P if session.is_some() => {
+                self.paused = !self.paused;
+                if let Some(audio) = audio {
+                    audio.clear();
+                }
+                return true;
+            }
+            k => match digits.iter().position(|&d| d == k) {
                 Some(d) => {
                     self.slot = d as u8;
                     self.say(format!("state slot {d}"));
+                    return true;
                 }
                 None => return false,
             },
-        }
+        };
+        self.act(action, session, canvas, audio);
         true
     }
 }
 
-fn run(path: &Path) -> Result<(), String> {
+fn run(path: Option<&Path>) -> Result<(), String> {
     let data_dir = config::data_dir();
     if let Some(note) = config::migrate_legacy_data_dir(&data_dir) {
         eprintln!("{note}");
     }
     let settings = config::load_settings(&data_dir);
-    let mut session = Session::load(path, &settings, &data_dir)?;
+    let (bindings, warnings) = Bindings::new(&settings);
+    for w in warnings {
+        eprintln!("settings: {w}");
+    }
     let mut app = App {
+        recent: config::load_recent(&data_dir),
         settings,
+        bindings,
+        data_dir,
         slot: 0,
         paused: false,
         message: None,
+        menu: Menu::new(),
+        picks: mpsc::channel(),
     };
+    let mut session: Option<Session> = None;
+    if let Some(path) = path {
+        app.load_game(&mut session, path, None);
+    }
+    if session.is_none() {
+        app.menu.show();
+    }
 
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
     let window = video
         .window(
-            &app.title(&session),
+            &app.title(session.as_ref()),
             320 * INITIAL_SCALE,
             240 * INITIAL_SCALE,
         )
@@ -511,6 +828,15 @@ fn run(path: &Path) -> Result<(), String> {
         size: (0, 0),
         filter: Filter::Nearest,
         bytes: Vec::new(),
+    };
+    let mut overlay = Overlay {
+        creator: &creator,
+        texture: None,
+        surface: Surface::new(),
+        font: Font::new(),
+        bytes: Vec::new(),
+        scale: 1,
+        hits: Vec::new(),
     };
     let mut events = sdl.event_pump().map_err(|e| e.to_string())?;
     let mut audio = match Audio::open(&sdl) {
@@ -530,74 +856,165 @@ fn run(path: &Path) -> Result<(), String> {
     let mut next_frame = Instant::now();
     let mut title = String::new();
     'running: loop {
+        // Window points to output pixels, for the mouse.
+        let point_scale = {
+            let (w, _) = canvas.window().size();
+            let (out_w, _) = canvas.output_size().unwrap_or((w, 0));
+            out_w as f32 / w.max(1) as f32
+        };
         for event in events.poll_iter() {
-            match event {
-                Event::Quit { .. }
-                | Event::KeyDown {
+            let a = audio.as_ref();
+            let quit = match event {
+                Event::Quit { .. } => true,
+                // Binding a key or button.
+                Event::KeyDown {
+                    scancode: Some(sc),
+                    keycode,
+                    repeat: false,
+                    ..
+                } if app.menu.capture.is_some() => {
+                    let pad = app.menu.capture.is_some_and(|(pad, _)| pad);
+                    let cancel = keycode == Some(Keycode::Escape);
+                    if cancel || !pad {
+                        app.finish_binding((!cancel).then(|| sc.name().to_string()));
+                    }
+                    false
+                }
+                Event::GamepadButtonDown { button, .. } if app.menu.capture.is_some() => {
+                    if app.menu.capture.is_some_and(|(pad, _)| pad) {
+                        let name = input::pad_button_name(button).map(String::from);
+                        if name.is_some() || input::is_menu_button(button) {
+                            app.finish_binding(name);
+                        }
+                    }
+                    false
+                }
+                // The menu.
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat,
+                    ..
+                } if app.menu.open => {
+                    let nav = match key {
+                        Keycode::Up => Some(Nav::Up),
+                        Keycode::Down => Some(Nav::Down),
+                        Keycode::Left => Some(Nav::Left),
+                        Keycode::Right => Some(Nav::Right),
+                        Keycode::Return | Keycode::KpEnter | Keycode::Space => Some(Nav::Accept),
+                        Keycode::Escape | Keycode::Backspace => Some(Nav::Back),
+                        _ => None,
+                    };
+                    match nav {
+                        Some(nav) => app.navigate(nav, &mut session, &mut canvas, a),
+                        None if !repeat => {
+                            app.hotkey(key, &mut session, &mut canvas, a);
+                            false
+                        }
+                        None => false,
+                    }
+                }
+                Event::GamepadButtonDown { button, .. } if app.menu.open => {
+                    let nav = match button {
+                        Button::DPadUp => Some(Nav::Up),
+                        Button::DPadDown => Some(Nav::Down),
+                        Button::DPadLeft => Some(Nav::Left),
+                        Button::DPadRight => Some(Nav::Right),
+                        Button::South => Some(Nav::Accept),
+                        Button::East => Some(Nav::Back),
+                        b if input::is_menu_button(b) => {
+                            app.act(Action::Resume, &mut session, &mut canvas, a);
+                            None
+                        }
+                        _ => None,
+                    };
+                    nav.is_some_and(|nav| app.navigate(nav, &mut session, &mut canvas, a))
+                }
+                Event::MouseMotion { x, y, .. } if app.menu.open => {
+                    if let Some(row) = overlay.hit(x * point_scale, y * point_scale) {
+                        app.menu.select(row);
+                    }
+                    false
+                }
+                Event::MouseButtonDown {
+                    mouse_btn, x, y, ..
+                } if app.menu.open && app.menu.capture.is_none() => match mouse_btn {
+                    MouseButton::Left => match overlay.hit(x * point_scale, y * point_scale) {
+                        Some(row) => {
+                            app.menu.select(row);
+                            app.navigate(Nav::Accept, &mut session, &mut canvas, a)
+                        }
+                        None => false,
+                    },
+                    MouseButton::Right => app.navigate(Nav::Back, &mut session, &mut canvas, a),
+                    _ => false,
+                },
+                // Playing.
+                Event::KeyDown {
                     keycode: Some(Keycode::Escape),
                     ..
                 } => {
-                    break 'running;
+                    app.menu.show();
+                    false
                 }
-                Event::KeyDown {
-                    keycode: Some(Keycode::F11),
-                    repeat: false,
-                    ..
-                } => {
-                    let full =
-                        canvas.window().fullscreen_state() != sdl3::video::FullscreenType::Off;
-                    let _ = canvas.window_mut().set_fullscreen(!full);
+                Event::GamepadButtonDown { button, .. } if input::is_menu_button(button) => {
+                    app.menu.show();
+                    false
                 }
                 Event::KeyDown {
                     keycode: Some(key),
                     repeat: false,
                     ..
                 } => {
-                    app.hotkey(key, &mut session, audio.as_ref());
+                    app.hotkey(key, &mut session, &mut canvas, a);
+                    false
                 }
                 Event::GamepadAdded { which, .. } if gamepad.is_none() => {
                     gamepad = gamepads.as_ref().and_then(|g| g.open(which).ok());
                     if gamepad.is_some() {
                         app.say("gamepad connected");
                     }
+                    false
                 }
                 Event::GamepadRemoved { which, .. } => {
                     if gamepad.as_ref().and_then(|g| g.id().ok()) == Some(which) {
                         gamepad = None;
                         app.say("gamepad disconnected");
                     }
+                    false
                 }
                 Event::DropFile { filename, .. } => {
-                    session.save_bram();
-                    match Session::load(Path::new(&filename), &app.settings, &data_dir) {
-                        Ok(s) => {
-                            session = s;
-                            app.paused = false;
-                            if let Some(audio) = &audio {
-                                audio.clear();
-                            }
-                        }
-                        Err(msg) => app.say(msg),
-                    }
+                    app.load_game(&mut session, Path::new(&filename), a);
+                    false
                 }
-                _ => {}
+                _ => false,
+            };
+            if quit {
+                break 'running;
             }
+        }
+        while let Ok((pick, path)) = app.picks.1.try_recv() {
+            app.handle_pick(pick, path, &mut session, audio.as_ref());
+        }
+        if session.is_none() && !app.menu.open {
+            app.menu.show();
         }
 
         let keys = events.keyboard_state();
-        let fast = keys.is_scancode_pressed(Scancode::Tab);
-        if !app.paused {
-            let pressed = keyboard_buttons(&keys) | gamepad.as_ref().map_or(0, gamepad_buttons);
-            session.system.set_pad(0, pressed);
+        let fast = keys.is_scancode_pressed(Scancode::Tab) && !app.menu.open;
+        let running = session.is_some() && !app.paused && !app.menu.open;
+        if let Some(s) = session.as_mut().filter(|_| running) {
+            let pressed = app.bindings.keyboard(&keys)
+                | gamepad.as_ref().map_or(0, |g| app.bindings.gamepad(g));
+            s.system.set_pad(0, pressed);
             for _ in 0..if fast { FAST_FORWARD_FRAMES } else { 1 } {
-                session.system.run_frame();
+                s.system.run_frame();
             }
-            if session.system.frame_count() % BRAM_SAVE_INTERVAL == 0 {
-                session.save_bram();
+            if s.system.frame_count() % BRAM_SAVE_INTERVAL == 0 {
+                s.save_bram();
             }
         }
 
-        let new_title = app.title(&session);
+        let new_title = app.title(session.as_ref());
         if new_title != title {
             let _ = canvas.window_mut().set_title(&new_title);
             title = new_title;
@@ -605,28 +1022,42 @@ fn run(path: &Path) -> Result<(), String> {
         let out = canvas.output_size().map_err(|e| e.to_string())?;
         canvas.set_draw_color(Color::RGB(0, 0, 0));
         canvas.clear();
-        let frame_size = (
-            session.system.frame().width(),
-            session.system.frame().height(),
-        );
-        let texture = screen.upload(&session.system, app.settings.filter)?;
-        canvas
-            .copy(texture, None, display_rect(out, frame_size, &app.settings))
-            .map_err(|e| e.to_string())?;
+        if let Some(s) = &session {
+            let frame_size = (s.system.frame().width(), s.system.frame().height());
+            let texture = screen.upload(&s.system, app.settings.filter)?;
+            canvas
+                .copy(texture, None, display_rect(out, frame_size, &app.settings))
+                .map_err(|e| e.to_string())?;
+        }
+        let message = app.current_message().map(String::from);
+        if app.menu.open || message.is_some() {
+            overlay.begin(out);
+            overlay.hits.clear();
+            if app.menu.open {
+                let items = app.menu_items(session.as_ref(), is_fullscreen(&canvas));
+                overlay.hits = menu::draw(&mut overlay.surface, &overlay.font, &app.menu, &items);
+            }
+            if let Some(text) = &message {
+                menu::draw_message(&mut overlay.surface, &overlay.font, text);
+            }
+            overlay.present(&mut canvas)?;
+        }
         canvas.present();
 
-        // Pacing: the audio queue sets the speed, except when paused or
-        // fast-forwarding (sound is dropped) or without an audio device.
-        match &mut audio {
-            Some(audio) if !app.paused && !fast => {
-                audio.push(&mut session.system);
+        // Pacing: the audio queue sets the speed while a game runs at
+        // normal speed; otherwise (menu, pause, fast-forward, no audio
+        // device) the frame clock does and sound is dropped.
+        match (&mut audio, session.as_mut()) {
+            (Some(audio), Some(s)) if running && !fast => {
+                audio.push(&mut s.system);
                 audio.wait();
                 continue;
             }
-            _ => {
+            (_, Some(s)) => {
                 let mut discard = Vec::new();
-                session.system.drain_audio(&mut discard);
+                s.system.drain_audio(&mut discard);
             }
+            _ => {}
         }
         if fast {
             next_frame = Instant::now();
@@ -640,14 +1071,16 @@ fn run(path: &Path) -> Result<(), String> {
             next_frame = now; // fell far behind (e.g. window dragged): don't race to catch up
         }
     }
-    session.save_bram();
-    if std::env::var_os("POSTHU_STATS").is_some() {
-        let secs = started.elapsed().as_secs_f64();
-        let frames = session.system.frame_count();
-        eprintln!(
-            "{frames} frames in {secs:.2} s = {:.2} fps",
-            frames as f64 / secs
-        );
+    if let Some(s) = &mut session {
+        s.save_bram();
+        if std::env::var_os("POSTHU_STATS").is_some() {
+            let secs = started.elapsed().as_secs_f64();
+            let frames = s.system.frame_count();
+            eprintln!(
+                "{frames} frames in {secs:.2} s = {:.2} fps",
+                frames as f64 / secs
+            );
+        }
     }
     Ok(())
 }
