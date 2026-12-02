@@ -63,8 +63,8 @@ colours, shown with credit to their authors. The programs themselves are not par
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
   (scanlines, RGB mask and glow) filtering, the console's composite colours
-  (or plain RGB, or your own `.pal` file), optionally as a Japanese TV
-  showed them (its phosphors and a 6500-9300 K white), and an option to
+  (or plain RGB, or your own `.pal` file), optionally shown as a Japanese
+  TV showed them (its phosphors and its bluer white), and an option to
   lift the per-line sprite limit.
 - **Debugger:** a second window (F12) with the CPU state, a disassembly
   that follows the program counter, breakpoints, stepping by instruction,
@@ -153,7 +153,7 @@ Default controls (change them under Controls in the menu):
 | R (hold) | Rewind (2×, no sound); gamepad: left trigger |
 | F3 | Reset |
 | F2 | Screenshot |
-| F4 | Colours (composite / RGB / palette file) |
+| F4 | Signal (composite / RGB / palette file) |
 | F6 / F8 / F9 | Scale mode (fit / integer), filter (sharp / smooth / TV), aspect (4:3 / square pixels) |
 | F11 | Fullscreen |
 | F12 | Debugger window |
@@ -194,7 +194,7 @@ on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, colours (composite / rgb / file,
-  with `palette_file`), Japanese TV (off / 6500 / 7500 / 8500 / 9300), sprite limit, region (auto / japan / usa),
+  with `palette_file`), Japanese TV (`japanese_tv`, with its white in `japanese_tv_white`, 8500 K by default), sprite limit, region (auto / japan / usa),
   multitap, 6-button pads (auto / on / off), backup RAM, Arcade Card, rewind, the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System

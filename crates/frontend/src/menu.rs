@@ -188,7 +188,7 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 Action::Toggle(Opt::Filter),
             ),
             item(
-                "Colours",
+                "Signal",
                 match s.colours {
                     ColourSetting::Composite => "composite",
                     ColourSetting::Rgb => "RGB",
@@ -197,8 +197,12 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 Action::Toggle(Opt::Colours),
             ),
             item(
-                "Japanese TV",
-                s.japanese_tv.map_or("off".into(), |k| format!("{k} K")),
+                "TV",
+                if s.japanese_tv {
+                    "Japanese TV"
+                } else {
+                    "monitor"
+                },
                 Action::Toggle(Opt::JapaneseTv),
             ),
             item(

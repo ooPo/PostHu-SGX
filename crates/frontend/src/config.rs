@@ -82,17 +82,19 @@ aspect = 4:3
 # a faint RGB mask and glow).
 filter = nearest
 
-# Colours: composite (as a stock console's video output looks), rgb (the
-# console's digital colours, as an RGB mod shows them) or file (the .pal file
-# set by palette_file: 512 RGB colours, 1536 bytes).
+# Signal (the colours the console sends out): composite (as a stock
+# console's video output looks), rgb (the console's digital colours, as an
+# RGB mod shows them) or file (the .pal file set by palette_file: 512 RGB
+# colours, 1536 bytes).
 colours = composite
 # palette_file = palettes/my-palette.pal
 
-# Show colours as a Japanese TV did: off, or the TV's white in kelvin (6500,
-# 7500, 8500 or 9300). The TV's phosphors shift hues a little; whites above
-# 6500 add its cooler cast. Japanese sets were set to 9300 K; 8500 K is
-# closer to how they measured in practice.
-japanese_tv = off
+# TV (what the picture is shown on): false shows the signal as it is on
+# your monitor; true shows it as a Japanese TV did, with its phosphors and
+# its bluer white. japanese_tv_white is that white in kelvin (6500-9300):
+# the sets were sold at 9300 K, and 8500 K is closer to how they measured.
+japanese_tv = false
+japanese_tv_white = 8500
 
 # The hardware shows at most 16 sprites (in 16-pixel cells) on a line and
 # drops the rest, which makes busy scenes flicker. Off draws them all; the
@@ -187,9 +189,8 @@ pub enum ColourSetting {
     File,
 }
 
-/// The whites, in kelvin, the Japanese TV setting offers (see
-/// `Colours::as_japanese_tv`).
-pub const JAPANESE_TV_WHITES: [u32; 4] = [6500, 7500, 8500, 9300];
+/// The range of whites, in kelvin, `japanese_tv_white` accepts.
+const JAPANESE_TV_WHITES: std::ops::RangeInclusive<u32> = 6500..=9300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SixButtonSetting {
@@ -213,8 +214,10 @@ pub struct Settings {
     pub filter: Filter,
     pub colours: ColourSetting,
     pub palette_file: Option<PathBuf>,
-    /// Show colours as a Japanese TV with this white (kelvin) did.
-    pub japanese_tv: Option<u32>,
+    /// Show colours as a Japanese TV did (see `Colours::as_japanese_tv`).
+    pub japanese_tv: bool,
+    /// That TV's white, in kelvin.
+    pub japanese_tv_white: u32,
     pub sprite_limit: bool,
     pub region: RegionSetting,
     pub multitap: bool,
@@ -238,7 +241,8 @@ impl Default for Settings {
             filter: Filter::Nearest,
             colours: ColourSetting::Composite,
             palette_file: None,
-            japanese_tv: None,
+            japanese_tv: false,
+            japanese_tv_white: 8500,
             sprite_limit: true,
             region: RegionSetting::Auto,
             multitap: false,
@@ -350,18 +354,14 @@ impl Settings {
                     ],
                 )
                 .map(|x| s.colours = x),
-                "japanese_tv" => match v {
-                    "off" | "false" => {
-                        s.japanese_tv = None;
-                        Some(())
-                    }
-                    k => k
-                        .trim_end_matches('k')
-                        .parse()
-                        .ok()
-                        .filter(|k| JAPANESE_TV_WHITES.contains(k))
-                        .map(|k| s.japanese_tv = Some(k)),
-                },
+                "japanese_tv" => bool_value.map(|b| s.japanese_tv = b),
+                "japanese_tv_white" => v
+                    .trim_end_matches('k')
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|k| JAPANESE_TV_WHITES.contains(k))
+                    .map(|k| s.japanese_tv_white = k),
                 "palette_file" => {
                     s.palette_file = Some(PathBuf::from(raw_value));
                     Some(())
@@ -442,9 +442,10 @@ impl Settings {
                 }
                 .into(),
             ),
+            ("japanese_tv".into(), on(self.japanese_tv)),
             (
-                "japanese_tv".into(),
-                self.japanese_tv.map_or("off".into(), |k| k.to_string()),
+                "japanese_tv_white".into(),
+                self.japanese_tv_white.to_string(),
             ),
             ("sprite_limit".into(), on(self.sprite_limit)),
             (

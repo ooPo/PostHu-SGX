@@ -16,7 +16,7 @@
 //!
 //! Hotkeys: F5 save state, F7 load state, 0-9 choose the state slot, P pause,
 //! Tab (held) fast-forward, R (held; gamepad: left trigger) rewind, F3 reset, F2 screenshot, F6 scale mode,
-//! F4 colours (composite / RGB / palette file), F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
+//! F4 signal (composite / RGB / palette file), F8 filter (sharp / smooth / TV), F9 aspect, F11 fullscreen, F12 debugger, F1 key help,
 //! Esc menu. The debugger opens in its own window; see `debugger`.
 
 mod config;
@@ -27,8 +27,8 @@ mod input;
 mod menu;
 
 use config::{
-    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, JAPANESE_TV_WHITES, RegionSetting,
-    Scale, Settings, SixButtonSetting,
+    Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings,
+    SixButtonSetting,
 };
 use debugger::Debugger;
 use font::{Font, Surface};
@@ -562,9 +562,10 @@ impl App {
                 })
             }
         };
-        let colours = match self.settings.japanese_tv {
-            None => colours,
-            Some(kelvin) => colours.as_japanese_tv(kelvin),
+        let colours = if self.settings.japanese_tv {
+            colours.as_japanese_tv(self.settings.japanese_tv_white)
+        } else {
+            colours
         };
         self.colours = Arc::new(colours);
         if let Some(s) = session {
@@ -729,27 +730,20 @@ impl App {
                     ColourSetting::Rgb | ColourSetting::File => ColourSetting::Composite,
                 };
                 let note = match s.colours {
-                    ColourSetting::Composite => "colours: composite",
-                    ColourSetting::Rgb => "colours: RGB",
-                    ColourSetting::File => "colours: palette file",
+                    ColourSetting::Composite => "signal: composite",
+                    ColourSetting::Rgb => "signal: RGB",
+                    ColourSetting::File => "signal: palette file",
                 };
                 self.load_colours(session);
                 note.into()
             }
             Opt::JapaneseTv => {
-                // Off, then each white in turn, then off again.
-                s.japanese_tv = match s.japanese_tv {
-                    None => Some(JAPANESE_TV_WHITES[0]),
-                    Some(k) => JAPANESE_TV_WHITES
-                        .iter()
-                        .position(|&w| w == k)
-                        .and_then(|i| JAPANESE_TV_WHITES.get(i + 1))
-                        .copied(),
-                };
+                s.japanese_tv = !s.japanese_tv;
                 self.load_colours(session);
-                match self.settings.japanese_tv {
-                    None => "Japanese TV colours: off".into(),
-                    Some(k) => format!("Japanese TV colours: {k} K"),
+                if self.settings.japanese_tv {
+                    "TV: Japanese TV".into()
+                } else {
+                    "TV: monitor".into()
                 }
             }
             Opt::SpriteLimit => {
