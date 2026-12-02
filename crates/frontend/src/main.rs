@@ -741,9 +741,9 @@ impl App {
                 s.japanese_tv = !s.japanese_tv;
                 self.load_colours(session);
                 if self.settings.japanese_tv {
-                    "TV: Japanese TV".into()
+                    "display: Japanese TV".into()
                 } else {
-                    "TV: monitor".into()
+                    "display: monitor".into()
                 }
             }
             Opt::SpriteLimit => {

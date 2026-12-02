@@ -89,7 +89,7 @@ filter = nearest
 colours = composite
 # palette_file = palettes/my-palette.pal
 
-# TV (what the picture is shown on): false shows the signal as it is on
+# Display (what the picture is shown on): false shows the signal as it is on
 # your monitor; true shows it as a Japanese TV did, with its phosphors and
 # its bluer white. japanese_tv_white is that white in kelvin (6500-9300):
 # the sets were sold at 9300 K, and 8500 K is closer to how they measured.

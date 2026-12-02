@@ -188,6 +188,15 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                 Action::Toggle(Opt::Filter),
             ),
             item(
+                "Display",
+                if s.japanese_tv {
+                    "Japanese TV"
+                } else {
+                    "monitor"
+                },
+                Action::Toggle(Opt::JapaneseTv),
+            ),
+            item(
                 "Signal",
                 match s.colours {
                     ColourSetting::Composite => "composite",
@@ -195,15 +204,6 @@ pub fn items(page: Page, v: &View) -> Vec<Item> {
                     ColourSetting::File => "palette file",
                 },
                 Action::Toggle(Opt::Colours),
-            ),
-            item(
-                "TV",
-                if s.japanese_tv {
-                    "Japanese TV"
-                } else {
-                    "monitor"
-                },
-                Action::Toggle(Opt::JapaneseTv),
             ),
             item(
                 "Palette file",
