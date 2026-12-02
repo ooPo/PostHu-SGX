@@ -254,6 +254,11 @@ impl Vdc {
         self.irq
     }
 
+    /// The console has 32K words of VRAM; the upper half of the VDC's
+    /// 64K-word space reads as 0 and ignores writes. pcetech says reads
+    /// there mirror the lower half (sometimes corrupted), but Xevious -
+    /// Fardraut Saga points its sprite table at $8000 to hide every sprite
+    /// on its story screens, and mirroring shows the map there as sprites.
     fn vram_read(&self, addr: u16) -> u16 {
         self.vram.get(usize::from(addr)).copied().unwrap_or(0)
     }
