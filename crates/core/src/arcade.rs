@@ -10,12 +10,17 @@
 //! | 5, 6   | offset (16 bits)                                             |
 //! | 7, 8   | increment (16 bits)                                          |
 //! | 9      | control (see below)                                          |
-//! | A      | writing adds the offset to the base (control bits 5-6 = 3)   |
+//! | A      | writing adds the offset to the base                          |
 //!
 //! Control: bit 0 auto-increment after each data access; bit 1 address is
-//! base + offset; bit 3 offset is signed; bit 4 the increment goes to the
-//! base (else to the offset); bits 5-6 add the offset to the base when the
-//! offset's low byte (1), high byte (2) or register A (3) is written.
+//! base + offset; bit 2 the increment is signed and bit 3 the offset (both
+//! matter only when added to the 24-bit base); bit 4 the increment goes to
+//! the base (else to the offset); bits 5-6 also add the offset to the base
+//! when the offset's low byte (1) or high byte (2) is written. Mode 3 adds
+//! nothing on those writes: Garou Densetsu Special sets it, adds through
+//! register A, then clears the offset high byte first, and the fight fails
+//! to load if that write adds too. Bit 7 is said to select a word-wide data
+//! port; it is stored but has no effect here.
 //!
 //! Banks $40-$43 are the four ports' data registers too: any address in
 //! bank $40 + n accesses port n.
@@ -37,15 +42,15 @@ struct Port {
 }
 
 impl Port {
+    /// The offset as added to the base: sign-extended if control bit 3.
+    fn offset_to_add(&self) -> u32 {
+        sign_extend(self.offset, self.control & 0x08 != 0)
+    }
+
     fn address(&self) -> u32 {
         let mut address = self.base;
         if self.control & 0x02 != 0 {
-            let offset = if self.control & 0x08 != 0 {
-                self.offset as i16 as i32 as u32
-            } else {
-                u32::from(self.offset)
-            };
-            address = address.wrapping_add(offset);
+            address = address.wrapping_add(self.offset_to_add());
         }
         address & ADDRESS_MASK
     }
@@ -55,17 +60,32 @@ impl Port {
             return;
         }
         if self.control & 0x10 != 0 {
-            self.base = self.base.wrapping_add(u32::from(self.increment)) & 0xFF_FFFF;
+            let increment = sign_extend(self.increment, self.control & 0x04 != 0);
+            self.base = self.base.wrapping_add(increment) & 0xFF_FFFF;
         } else {
             self.offset = self.offset.wrapping_add(self.increment);
         }
     }
 
-    /// Adds the offset to the base if control bits 5-6 select `trigger`.
+    /// Adds the offset to the base if control bits 5-6 select `trigger`
+    /// (1: low byte written, 2: high byte written).
     fn maybe_add_offset(&mut self, trigger: u8) {
         if (self.control >> 5) & 0x03 == trigger {
-            self.base = self.base.wrapping_add(u32::from(self.offset)) & 0xFF_FFFF;
+            self.add_offset();
         }
+    }
+
+    fn add_offset(&mut self) {
+        self.base = self.base.wrapping_add(self.offset_to_add()) & 0xFF_FFFF;
+    }
+}
+
+/// A 16-bit value widened for adding to the 24-bit base.
+fn sign_extend(value: u16, signed: bool) -> u32 {
+    if signed {
+        value as i16 as i32 as u32
+    } else {
+        u32::from(value)
     }
 }
 
@@ -144,6 +164,7 @@ impl ArcadeCard {
             0xE0..=0xE3 => (self.shift >> (8 * u32::from(offset - 0xE0))) as u8,
             0xE4 => self.shift_amount,
             0xE5 => self.rotate_amount,
+            0xEC | 0xED => 0x00,
             0xFE => 0x10,
             0xFF => 0x51,
             _ => 0xFF,
@@ -172,8 +193,8 @@ impl ArcadeCard {
                         }
                         0x7 => p.increment = set_byte(u32::from(p.increment), 0) as u16,
                         0x8 => p.increment = set_byte(u32::from(p.increment), 1) as u16,
-                        0x9 => p.control = value & 0x7F,
-                        0xA => p.maybe_add_offset(3),
+                        0x9 => p.control = value,
+                        0xA => p.add_offset(),
                         _ => {}
                     }
                 }
@@ -259,10 +280,46 @@ mod tests {
         set_port(&mut card, 3, 0x100, 0, 0, 0x60);
         card.write(0x35, 0x40);
         card.write(0x36, 0x00);
-        assert_eq!(card.read(0x32), 0x00, "mode 3 waits for register A");
+        assert_eq!(
+            card.read(0x32),
+            0x00,
+            "mode 3 adds nothing on offset writes"
+        );
         card.write(0x3A, 0);
-        assert_eq!(card.read(0x32), 0x40, "base 0x100 + 0x40");
+        assert_eq!(card.read(0x32), 0x40, "register A adds: base 0x100 + 0x40");
         assert_eq!(card.read(0x33), 0x01);
+
+        // Mode 2 adds on the high byte; register A adds in any mode.
+        set_port(&mut card, 0, 0x100, 0, 0, 0x40);
+        card.write(0x05, 0x10);
+        assert_eq!(card.read(0x02), 0x00, "low byte: no add");
+        card.write(0x06, 0x00);
+        assert_eq!(card.read(0x02), 0x10, "high byte: base 0x100 + 0x10");
+        card.write(0x09, 0x00);
+        card.write(0x0A, 0);
+        assert_eq!(card.read(0x02), 0x20, "register A with mode 0");
+
+        // A signed offset subtracts when added to the base.
+        set_port(&mut card, 1, 0x100, 0xFFF0, 0, 0x08);
+        card.write(0x1A, 0);
+        assert_eq!((card.read(0x12), card.read(0x13)), (0xF0, 0x00));
+    }
+
+    #[test]
+    fn signed_increment_moves_the_base_down() {
+        let mut card = ArcadeCard::new();
+        card.ram[0x1000] = 1;
+        card.ram[0x0FFF] = 2;
+        set_port(&mut card, 0, 0x1000, 0, 0xFFFF, 0x15);
+        assert_eq!([card.read(0x00), card.read(0x00)], [1, 2]);
+        assert_eq!(card.read(0x04), 0x00, "no carry into the top byte");
+        // Unsigned, the same increment adds 0xFFFF.
+        set_port(&mut card, 1, 0x1000, 0, 0xFFFF, 0x11);
+        card.read(0x10);
+        assert_eq!(
+            (card.read(0x12), card.read(0x13), card.read(0x14)),
+            (0xFF, 0x0F, 0x01)
+        );
     }
 
     #[test]
