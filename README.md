@@ -110,7 +110,13 @@ System Card files. The menu works with the keyboard (arrows, Enter, Esc),
 a gamepad (d-pad, South to choose, East to go back) or the mouse. Changes
 are saved to the settings file straight away.
 
-<p align="center"><img src="docs/images/menu.png" height="300" alt="The PostHu-SGX menu over Bug Hunt"><br><sub>The menu, over <b>Bug Hunt</b> by cabbage (Neo Team)</sub></p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/menu.png" height="300" alt="The PostHu-SGX menu over Bug Hunt"><br><sub>The menu</sub></td>
+    <td align="center"><img src="docs/images/debugger.png" height="300" alt="The PostHu-SGX debugger paused in Bug Hunt"><br><sub>The debugger (F12), see <a href="#debugger">below</a></sub></td>
+  </tr>
+</table>
+<p align="center"><sub>Both over <b>Bug Hunt</b> by cabbage (Neo Team)</sub></p>
 
 `.sgx` files run as SuperGrafx, `.cue` and `.chd` files as CD-ROM² games
 (see `system_card` below), everything else as PC Engine. To make a `.chd`,
