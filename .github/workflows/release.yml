@@ -1,0 +1,117 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the Linux and Windows downloads and
+# creates a draft GitHub release with them, its notes taken from
+# CHANGELOG.md; publish the draft by hand after checking it.
+#
+# Running the workflow by hand (Actions > Release > Run workflow) is a
+# trial: it builds the same downloads and keeps them as workflow artifacts,
+# without making a release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller downloads: no debug information in the release binaries.
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest supported Ubuntu, so the binary runs on any
+          # Linux with glibc 2.35 or later.
+          - os: ubuntu-22.04
+            target: linux-x86_64
+            exe: ""
+          - os: windows-latest
+            target: windows-x86_64
+            exe: .exe
+            # The C runtime linked in, so nothing else needs installing.
+            rustflags: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'Linux'
+        # SDL3 loads these at run time if present; building against them
+        # gives the release X11, Wayland, ALSA, PulseAudio and PipeWire.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev \
+            libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev libdecor-0-dev libegl1-mesa-dev \
+            libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libdbus-1-dev \
+            libibus-1.0-dev libudev-dev
+      - name: Build
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: cargo build --release --locked -p posthu-sgx -p posthu-tools --features posthu-sgx/bundled-sdl
+      - name: Package
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="trial-${GITHUB_SHA::7}"; fi
+          dir="PostHu-SGX-$version-${{ matrix.target }}"
+          mkdir "$dir"
+          cp target/release/posthu-sgx${{ matrix.exe }} target/release/posthu-tool${{ matrix.exe }} "$dir/"
+          cp README.md CHANGELOG.md THIRD_PARTY.md "$dir/"
+          cp LICENSE "$dir/LICENSE.txt"
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" scripts/licences.py "$dir/THIRD_PARTY_LICENSES.txt" posthu-sgx/bundled-sdl
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$dir.zip" "$dir" > /dev/null
+            echo "ARCHIVE=$dir.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "$dir.tar.gz" "$dir"
+            echo "ARCHIVE=$dir.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Check the app starts
+        shell: bash
+        run: target/release/posthu-sgx${{ matrix.exe }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1 || $0 == "## " v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft \
+            --title "PostHu-SGX ${GITHUB_REF_NAME#v}" --notes-file notes.md

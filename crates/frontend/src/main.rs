@@ -24,6 +24,10 @@
 //! (drawing), `menu`, `debugger`, `config` (settings), `input` (key and
 //! button bindings), `crt` (the CRT filter) and `font`.
 
+// Release builds on Windows are window apps, without a console window;
+// fatal errors are shown in a message box instead.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod audio;
 mod config;
@@ -48,11 +52,24 @@ const FRAME_TIME: Duration = Duration::from_nanos(16_715_140);
 const INITIAL_SCALE: u32 = 3;
 
 fn main() -> ExitCode {
-    let path = std::env::args().nth(1).map(PathBuf::from);
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--version") {
+        println!("PostHu-SGX {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    let path = arg.map(PathBuf::from);
     match run(path.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("{msg}");
+            if cfg!(windows) {
+                let _ = sdl3::messagebox::show_simple_message_box(
+                    sdl3::messagebox::MessageBoxFlag::ERROR,
+                    "PostHu-SGX",
+                    &msg,
+                    None,
+                );
+            }
             ExitCode::FAILURE
         }
     }

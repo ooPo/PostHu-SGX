@@ -99,6 +99,14 @@ PC Engine, SuperGrafx, TurboGrafx-16 and CD-ROM² are trademarks of their
 respective owners. They are used here only to say what PostHu-SGX
 emulates; the project is not affiliated with or endorsed by them.
 
+## Downloads
+
+Ready-built Linux and Windows versions are on the
+[releases page](https://github.com/ooPo/PostHu-SGX/releases), with the
+command-line tool and the licence notices of every library they contain.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release. On
+macOS, or for the latest changes, build from source.
+
 ## Building
 
 Requires Rust 1.89 or later (from [rustup](https://rustup.rs)) and the

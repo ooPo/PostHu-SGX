@@ -94,7 +94,7 @@ pub struct View<'a> {
 
 pub fn title(page: Page) -> &'static str {
     match page {
-        Page::Main => "PostHu-SGX",
+        Page::Main => concat!("PostHu-SGX ", env!("CARGO_PKG_VERSION")),
         Page::Save => "Save state",
         Page::Load => "Load state",
         Page::Recent => "Recent games",

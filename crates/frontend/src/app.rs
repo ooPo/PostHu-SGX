@@ -88,14 +88,15 @@ impl App {
     /// (otherwise the menu opens).
     pub fn new(path: Option<&Path>, session: &mut Option<Session>, sdl: &sdl3::Sdl) -> Self {
         let data_dir = config::data_dir();
-        if let Some(note) = config::migrate_legacy_data_dir(&data_dir) {
-            eprintln!("{note}");
-        }
-        let settings = config::load_settings(&data_dir);
+        // Shown on screen as well as printed: Windows release builds have
+        // no console.
+        let mut notes: Vec<String> = config::migrate_legacy_data_dir(&data_dir)
+            .into_iter()
+            .collect();
+        let (settings, warnings) = config::load_settings(&data_dir);
+        notes.extend(warnings);
         let (bindings, warnings) = Bindings::new(&settings);
-        for w in warnings {
-            eprintln!("settings: {w}");
-        }
+        notes.extend(warnings.into_iter().map(|w| format!("settings: {w}")));
         let gamepads = sdl.gamepad().ok();
         let gamepad = gamepads.as_ref().and_then(|g| {
             let first = g.gamepads().ok()?.into_iter().next()?;
@@ -119,6 +120,9 @@ impl App {
             was_rewinding: false,
             was_halted: false,
         };
+        for note in notes {
+            app.say(note);
+        }
         app.load_colours(&mut None);
         if let Some(path) = path {
             app.load_game(session, path, None);

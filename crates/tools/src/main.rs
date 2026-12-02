@@ -140,6 +140,10 @@ const USAGE: &str = "usage:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("--version") => {
+            println!("posthu-tool {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some("info") if args.len() > 1 => info(&args[1..]),
         Some("scan") if args.len() == 2 => scan(Path::new(&args[1])),
         Some("run") if (2..=3).contains(&args.len()) => {

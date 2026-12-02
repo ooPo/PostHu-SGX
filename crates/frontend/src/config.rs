@@ -687,8 +687,9 @@ pub fn migrate_legacy_data_dir(dir: &Path) -> Option<String> {
 }
 
 /// Loads `settings.txt` from the data directory, creating it with the
-/// commented defaults if it does not exist.
-pub fn load_settings(dir: &Path) -> Settings {
+/// commented defaults if it does not exist. Also returns warnings about
+/// lines that could not be used.
+pub fn load_settings(dir: &Path) -> (Settings, Vec<String>) {
     let path = dir.join("settings.txt");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -699,10 +700,11 @@ pub fn load_settings(dir: &Path) -> Settings {
         }
     };
     let (settings, warnings) = Settings::parse(&text);
-    for w in warnings {
-        eprintln!("{}: {w}", path.display());
-    }
-    settings
+    let warnings = warnings
+        .into_iter()
+        .map(|w| format!("settings.txt: {w}"))
+        .collect();
+    (settings, warnings)
 }
 
 #[cfg(test)]
