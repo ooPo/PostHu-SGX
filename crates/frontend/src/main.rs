@@ -28,7 +28,7 @@ mod menu;
 
 use config::{
     Aspect, ColourSetting, DEFAULT_KEYS, DEFAULT_PAD, Filter, RegionSetting, Scale, Settings,
-    SixButtonSetting,
+    SixButtonSetting, WhitePoint,
 };
 use debugger::Debugger;
 use font::{Font, Surface};
@@ -562,6 +562,10 @@ impl App {
                 })
             }
         };
+        let colours = match self.settings.white_point {
+            WhitePoint::D65 => colours,
+            WhitePoint::D93 => colours.with_d93_white(),
+        };
         self.colours = Arc::new(colours);
         if let Some(s) = session {
             s.system.set_colours(self.colours.clone());
@@ -731,6 +735,17 @@ impl App {
                 };
                 self.load_colours(session);
                 note.into()
+            }
+            Opt::WhitePoint => {
+                s.white_point = match s.white_point {
+                    WhitePoint::D65 => WhitePoint::D93,
+                    WhitePoint::D93 => WhitePoint::D65,
+                };
+                self.load_colours(session);
+                match self.settings.white_point {
+                    WhitePoint::D65 => "white point: 6500 K".into(),
+                    WhitePoint::D93 => "white point: 9300 K".into(),
+                }
             }
             Opt::SpriteLimit => {
                 s.sprite_limit = !s.sprite_limit;

@@ -14,6 +14,11 @@
 //!
 //! A table can also be read from a `.pal` file (512 RGB triples, the
 //! format the generator writes).
+//!
+//! Any table can be shown as on a Japanese TV ([`Colours::with_d93_white`]):
+//! these were set to a 9300 K white (9300 K + 27 MPCD, x 0.281, y 0.311),
+//! bluer than the 6500 K (D65) white of sRGB monitors, and Japanese games
+//! were drawn on them.
 
 /// The screen colour for each of the 512 GRB values, in colour and with
 /// the colour signal off (VCE control bit 7).
@@ -80,6 +85,28 @@ impl Colours {
         }
     }
 
+    /// The same colours as a TV with a 9300 K white shows them on an sRGB
+    /// monitor. Each colour is taken to linear light, given the per-channel
+    /// gains that move the white from D65 to the 9300 K white (the
+    /// primaries stay sRGB's), and encoded again. There is no chromatic
+    /// adaptation: the point is to show the bluer white the TV gave off.
+    /// The gains are scaled so the largest (blue) is 1, so white is as
+    /// bright as the monitor allows and everything is darker than at D65.
+    pub fn with_d93_white(&self) -> Self {
+        let gains = white_gains(0.281, 0.311);
+        let convert = |c: u32| {
+            let channel = |shift: u32, gain: f64| {
+                let v = f64::from(c >> shift & 0xFF) / 255.0;
+                (srgb_encode(srgb_decode(v) * gain) * 255.0).round() as u32
+            };
+            channel(16, gains[0]) << 16 | channel(8, gains[1]) << 8 | channel(0, gains[2])
+        };
+        Self {
+            colour: self.colour.map(convert),
+            gray: self.gray.map(convert),
+        }
+    }
+
     /// The screen colour (0x00RRGGBB) of a 9-bit GRB value.
     #[inline]
     pub fn get(&self, grb: u16, grayscale: bool) -> u32 {
@@ -89,6 +116,36 @@ impl Colours {
         } else {
             self.colour[i]
         }
+    }
+}
+
+/// Linear sRGB gains that give white the chromaticity (x, y), scaled so
+/// the largest is 1.
+fn white_gains(x: f64, y: f64) -> [f64; 3] {
+    // XYZ of the white at Y = 1, then the sRGB (D65) XYZ-to-linear matrix.
+    let (cx, cy, cz) = (x / y, 1.0, (1.0 - x - y) / y);
+    let rgb = [
+        3.2406 * cx - 1.5372 * cy - 0.4986 * cz,
+        -0.9689 * cx + 1.8758 * cy + 0.0415 * cz,
+        0.0557 * cx - 0.2040 * cy + 1.0570 * cz,
+    ];
+    let max = rgb.iter().copied().fold(0.0, f64::max);
+    rgb.map(|v| v / max)
+}
+
+fn srgb_decode(v: f64) -> f64 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn srgb_encode(v: f64) -> f64 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -227,6 +284,21 @@ mod tests {
             assert_eq!(g & 0xFF, g >> 16);
         }
         assert!(c.get(0x1FF, true) > c.get(0x000, true));
+    }
+
+    #[test]
+    fn d93_white_is_bluer_and_keeps_black() {
+        let c = Colours::rgb().with_d93_white();
+        assert_eq!(c.get(0x000, false), 0x000000);
+        let white = c.get(0x1FF, false);
+        let (r, g, b) = (white >> 16, white >> 8 & 0xFF, white & 0xFF);
+        assert_eq!(b, 0xFF);
+        assert!(r < g && g < b, "{white:06X}");
+        // D65 white gains are all 1.
+        let d65 = white_gains(0.3127, 0.3290);
+        assert!(d65.iter().all(|g| (g - 1.0).abs() < 1e-3), "{d65:?}");
+        // Grays (colour signal off) shift the same way.
+        assert_eq!(c.get(0x1FF, true), white);
     }
 
     #[test]

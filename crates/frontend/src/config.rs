@@ -88,6 +88,10 @@ filter = nearest
 colours = composite
 # palette_file = palettes/my-palette.pal
 
+# White point: d65 (as on a computer monitor) or d93 (as on a Japanese TV,
+# set to 9300 K: bluer whites, which Japanese games were drawn for).
+white_point = d65
+
 # The hardware shows at most 16 sprites (in 16-pixel cells) on a line and
 # drops the rest, which makes busy scenes flicker. Off draws them all; the
 # game still sees the limit, so it plays the same.
@@ -181,6 +185,15 @@ pub enum ColourSetting {
     File,
 }
 
+/// The TV white the colours are shown as (see `Colours::with_d93_white`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhitePoint {
+    /// The monitor's own white: sRGB, 6500 K.
+    D65,
+    /// A Japanese TV's 9300 K white.
+    D93,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SixButtonSetting {
     /// For the games that support it (see `posthu_core::joypad::six_button_game`).
@@ -203,6 +216,7 @@ pub struct Settings {
     pub filter: Filter,
     pub colours: ColourSetting,
     pub palette_file: Option<PathBuf>,
+    pub white_point: WhitePoint,
     pub sprite_limit: bool,
     pub region: RegionSetting,
     pub multitap: bool,
@@ -226,6 +240,7 @@ impl Default for Settings {
             filter: Filter::Nearest,
             colours: ColourSetting::Composite,
             palette_file: None,
+            white_point: WhitePoint::D65,
             sprite_limit: true,
             region: RegionSetting::Auto,
             multitap: false,
@@ -337,6 +352,16 @@ impl Settings {
                     ],
                 )
                 .map(|x| s.colours = x),
+                "white_point" => pick(
+                    v,
+                    &[
+                        ("d65", WhitePoint::D65),
+                        ("6500", WhitePoint::D65),
+                        ("d93", WhitePoint::D93),
+                        ("9300", WhitePoint::D93),
+                    ],
+                )
+                .map(|x| s.white_point = x),
                 "palette_file" => {
                     s.palette_file = Some(PathBuf::from(raw_value));
                     Some(())
@@ -414,6 +439,14 @@ impl Settings {
                     ColourSetting::Composite => "composite",
                     ColourSetting::Rgb => "rgb",
                     ColourSetting::File => "file",
+                }
+                .into(),
+            ),
+            (
+                "white_point".into(),
+                match self.white_point {
+                    WhitePoint::D65 => "d65",
+                    WhitePoint::D93 => "d93",
                 }
                 .into(),
             ),

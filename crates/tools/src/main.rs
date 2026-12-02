@@ -80,19 +80,24 @@ fn load_system(path: &Path) -> Result<System, String> {
 /// that support them); CD games
 /// get an Arcade Card unless `POSTHU_ARCADE=0`. `POSTHU_COLOURS` picks the
 /// colours of images written: `rgb` (the default), `composite`, or a `.pal`
-/// file.
+/// file; `POSTHU_WHITE_POINT=d93` shows them as a 9300 K Japanese TV would.
 fn configure(mut system: System, path: &Path) -> System {
-    match std::env::var("POSTHU_COLOURS").as_deref() {
-        Err(_) | Ok("rgb") => {}
-        Ok("composite") => system.set_colours(Arc::new(Colours::composite())),
-        Ok(file) => match std::fs::read(file)
+    let colours = match std::env::var("POSTHU_COLOURS").as_deref() {
+        Err(_) | Ok("rgb") => Colours::rgb(),
+        Ok("composite") => Colours::composite(),
+        Ok(file) => std::fs::read(file)
             .map_err(|e| e.to_string())
             .and_then(|b| Colours::from_pal(&b))
-        {
-            Ok(c) => system.set_colours(Arc::new(c)),
-            Err(e) => eprintln!("POSTHU_COLOURS: {file}: {e}; using rgb"),
-        },
-    }
+            .unwrap_or_else(|e| {
+                eprintln!("POSTHU_COLOURS: {file}: {e}; using rgb");
+                Colours::rgb()
+            }),
+    };
+    let colours = match std::env::var("POSTHU_WHITE_POINT").as_deref() {
+        Ok("d93" | "9300") => colours.with_d93_white(),
+        _ => colours,
+    };
+    system.set_colours(Arc::new(colours));
     match std::env::var("POSTHU_SIX_BUTTON").as_deref() {
         Ok("1" | "on") => system.set_six_button(true),
         Ok("auto") => system.set_six_button(posthu_core::joypad::six_button_game(

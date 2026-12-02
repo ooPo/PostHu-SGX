@@ -63,8 +63,9 @@ colours, shown with credit to their authors. The programs themselves are not par
   reset, 4× fast-forward, rewind, screenshots, fullscreen, and fit,
   integer, 4:3 or square-pixel scaling with sharp, smooth or TV-style
   (scanlines, RGB mask and glow) filtering, the console's composite colours
-  (or plain RGB, or your own `.pal` file), and an option to lift the
-  per-line sprite limit.
+  (or plain RGB, or your own `.pal` file), shown at a monitor's 6500 K white
+  or a Japanese TV's bluer 9300 K, and an option to lift the per-line
+  sprite limit.
 - **Debugger:** a second window (F12) with the CPU state, a disassembly
   that follows the program counter, breakpoints, stepping by instruction,
   over calls, by scanline or by frame, a memory view of the CPU's address
@@ -193,7 +194,7 @@ on Windows, `~/.local/share/posthu-sgx` elsewhere (a `supergrafx` folder from
 before the rename is moved there on first start). It contains:
 
 - `settings.txt`: scale, aspect, filter, colours (composite / rgb / file,
-  with `palette_file`), sprite limit, region (auto / japan / usa),
+  with `palette_file`), white point (d65 / d93), sprite limit, region (auto / japan / usa),
   multitap, 6-button pads (auto / on / off), backup RAM, Arcade Card, rewind, the controls, and
   `system_card` (plus optionally `system_card_us`, used for discs tagged
   `(USA)`): the System Card images CD games run with. Use a Super System
