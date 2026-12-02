@@ -22,6 +22,7 @@ a difference.
 | CLI, SEI and PLP change the interrupt mask one instruction late (as on a 6502) | Nazo no Mascarade's timer handler does `CLI` then acknowledges the timer; with immediate CLI it re-enters itself forever. |
 | RTI also unmasks one instruction late, so a still-pending interrupt is taken only after one instruction of the interrupted code (unlike a 6502) | Maniac Pro Wres re-enters its timer handler, which returns without acknowledging when busy; with immediate RTI the outer handler never advances. |
 | TSB and TRB set N and V from the memory operand (before modification), like BIT | Toy Shop Boys uses `LDA #$80 / TSB lock / BMI busy` as a test-and-set lock. |
+| A timer read sees a decrement that happened earlier in the same instruction; a read on the borrow cycle itself returns $7F (the 7-bit wrap) rather than the reload value | Battle Royale waits with reload 0 for `$0C00` to read non-zero. The HuC6280 manual (section 2.7) warns that a read during counting "can become invalid" and should be done twice. |
 
 ## Video (VDC / VCE): approximations
 
@@ -177,7 +178,6 @@ costs 0.6-1.9 ms per frame.
 | Game | Symptom | Notes |
 |---|---|---|
 | Power League II (J) | Field perspective shifted by one line compared with milestone 2 | Follows the BYR + 1 rule above; needs a hardware comparison. |
-| Battle Royale (USA) | Black screen | Waits for the timer counter to read non-zero with reload 0; see `docs/COMPATIBILITY.md`. |
 
 ## Test vectors
 

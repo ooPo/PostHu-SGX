@@ -105,6 +105,10 @@ pub struct Cpu {
     io_buffer: u8,
     /// Extra CPU cycles accumulated while executing the current instruction.
     extra_cycles: u32,
+    /// Base cycles of the instruction being executed, for placing reads
+    /// within it (see `read_timer`).
+    #[serde(skip)]
+    instruction_cycles: u32,
     /// Total master clock cycles since power-on.
     master_cycles: u64,
     zp_base: u16,
@@ -136,6 +140,7 @@ impl Cpu {
             irq_masked: true,
             io_buffer: 0,
             extra_cycles: 0,
+            instruction_cycles: 0,
             master_cycles: 0,
             zp_base: 0x2000,
             stack_base: 0x2100,
@@ -182,6 +187,7 @@ impl Cpu {
             let t = self.p & flags::T != 0;
             self.p &= !flags::T;
             let i_before = self.p & flags::I != 0;
+            self.instruction_cycles = u32::from(execute::CYCLES[usize::from(opcode)]);
             self.execute(bus, opcode, t);
             // Interrupts are polled during an instruction's last cycle. CLI,
             // SEI, PLP and RTI change I after that poll, so the next
@@ -262,6 +268,37 @@ impl Cpu {
         }
     }
 
+    /// The downcounter as a read sees it. The timer advances after each
+    /// instruction, but a read happens on the instruction's last cycle, so
+    /// a tick earlier in the instruction is already visible. A borrow that
+    /// lands on the read cycle itself shows the 7-bit wrap ($7F) before the
+    /// reload value arrives: the manual warns that a read "can become
+    /// invalid" and should be done twice. Battle Royale polls the counter
+    /// with reload 0 until it reads non-zero, and only gets out this way.
+    fn read_timer(&self) -> u8 {
+        let t = &self.timer;
+        if !t.enabled {
+            return t.counter & 0x7F;
+        }
+        let per = if self.high_speed {
+            MASTER_PER_CYCLE_FAST
+        } else {
+            MASTER_PER_CYCLE_SLOW
+        };
+        let read_end = (self.instruction_cycles + self.extra_cycles).max(1) * per;
+        let read_start = read_end - per;
+        let tick_at = MASTER_PER_TIMER_TICK - t.prescaler;
+        if tick_at > read_end {
+            t.counter & 0x7F
+        } else if t.counter != 0 {
+            (t.counter - 1) & 0x7F
+        } else if tick_at > read_start {
+            0x7F
+        } else {
+            t.reload & 0x7F
+        }
+    }
+
     // --- memory -------------------------------------------------------------
 
     /// At high speed the VDC and VCE ($0000-$07FF of the I/O page) cannot
@@ -281,7 +318,7 @@ impl Cpu {
         let value = match addr & 0x1FFF {
             // PSG registers are write-only.
             0x0800..=0x0BFF => return self.io_buffer,
-            0x0C00..=0x0FFF => (self.timer.counter & 0x7F) | (self.io_buffer & 0x80),
+            0x0C00..=0x0FFF => self.read_timer() | (self.io_buffer & 0x80),
             0x1000..=0x13FF => bus.read(addr),
             0x1400..=0x17FF => match addr & 3 {
                 2 => self.irq_disable | (self.io_buffer & 0xF8),

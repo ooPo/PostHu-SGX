@@ -55,7 +55,6 @@ right cards all nine run (one minute, 5 seconds for the whole sweep):
 
 | Image | Symptom | Notes |
 |---|---|---|
-| Battle Royale (USA) | Black screen | Seeds its random generator by waiting for the timer counter ($0C00) to read non-zero, with the reload value set to 0. Under the documented timer behaviour that never happens; real hardware must differ in a way not yet identified. |
 | Color test (PD) | Reported blank | Correct: it fills the screen with one colour. |
 | Power League II (J) | Field perspective may be one line off | Follows the BYR + 1 rule; needs a hardware comparison. |
 | Energy (J) | Silent, static title for ~30 s | Correct: the game ignores Run until its attract timer runs out. |
@@ -72,3 +71,4 @@ right cards all nine run (one minute, 5 seconds for the whole sweep):
 | Populous (J) | 32 KiB on-card RAM. |
 | Momotarou Densetsu II (J), Ten no Koe Bank (J) and other saving games | Backup RAM added (milestone 7). |
 | Maniac Pro Wres (J) | RTI must let one instruction run before a pending interrupt (found when backup RAM changed its timing). |
+| Battle Royale (USA) | Polls the timer counter with reload 0 until it reads non-zero; a read on the borrow cycle now sees the 7-bit wrap ($7F). No other card or disc changed. |

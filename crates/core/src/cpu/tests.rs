@@ -356,6 +356,28 @@ fn timer_underflow_raises_interrupt() {
 }
 
 #[test]
+fn timer_read_on_the_borrow_cycle_sees_the_wrap() {
+    // SEI; loop: LDA $0C00; BEQ loop; then a NOP to land on.
+    // MPR0 = $FF, so $0C00 is the timer.
+    let (mut cpu, mut bus) = setup(&[0x78, 0xAD, 0x00, 0x0C, 0xF0, 0xFB, 0xEA]);
+    io_write(&mut cpu, &mut bus, 0x0C00, 0); // reload 0: the counter idles at 0
+    io_write(&mut cpu, &mut bus, 0x0C01, 1);
+    let mut steps = 0;
+    while cpu.pc != 0xE006 {
+        cpu.step(&mut bus);
+        steps += 1;
+        assert!(steps < 10_000, "a read never caught the borrow");
+    }
+    // The borrow passes through $7F before the reload lands.
+    assert_eq!(cpu.a, 0x7F);
+    // An ordinary read mid-count sees the counter.
+    io_write(&mut cpu, &mut bus, 0x0C01, 0);
+    io_write(&mut cpu, &mut bus, 0x0C00, 5);
+    io_write(&mut cpu, &mut bus, 0x0C01, 1);
+    assert_eq!(io_read(&mut cpu, &mut bus, 0x0C00) & 0x7F, 5);
+}
+
+#[test]
 fn irq1_from_bus_and_masking() {
     // CLI; NOP; NOP
     let (mut cpu, mut bus) = setup(&[0x58, 0xEA, 0xEA]);
