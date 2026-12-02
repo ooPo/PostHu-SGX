@@ -79,7 +79,7 @@ struct Outcome {
 }
 
 /// Run and I presses on alternating beats, held for 6 frames each.
-fn scripted_buttons(frame: u64) -> u16 {
+pub(crate) fn scripted_buttons(frame: u64) -> u16 {
     if frame < 240 || frame % 150 >= 6 {
         return 0;
     }
@@ -219,7 +219,7 @@ fn image_key(path: &Path) -> Result<(u32, bool), String> {
 
 /// The machine for an image: cards as they are, discs through the tools'
 /// usual loader (System Card by region, Arcade Card).
-fn load(path: &Path, disc: bool) -> Result<System, String> {
+pub(crate) fn load(path: &Path, disc: bool) -> Result<System, String> {
     if disc {
         crate::load_system(path)
     } else {
@@ -228,7 +228,19 @@ fn load(path: &Path, disc: bool) -> Result<System, String> {
     }
 }
 
-pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
+/// One unique image of a collection.
+pub(crate) struct Image {
+    /// CRC-32 of a card, or the disc key ([`disc_key`]).
+    pub key: u32,
+    pub disc: bool,
+    pub path: PathBuf,
+    /// How many files in the collection are this image.
+    pub copies: usize,
+}
+
+/// Finds every card and disc image under `dir`, one per unique image
+/// (sorted by path), and the images that failed to load.
+pub(crate) fn unique_images(dir: &Path) -> Result<(Vec<Image>, Vec<String>), String> {
     let mut paths = Vec::new();
     collect(dir, &mut paths).map_err(|e| format!("{}: {e}", dir.display()))?;
     paths.sort();
@@ -251,78 +263,61 @@ pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
             Err(e) => load_errors.push(e),
         }
     }
-    let mut work: Vec<(u32, bool, PathBuf, usize)> = unique
+    let mut images: Vec<Image> = unique
         .into_iter()
-        .map(|((disc, key), (p, n))| (key, disc, p, n))
+        .map(|((disc, key), (path, copies))| Image {
+            key,
+            disc,
+            path,
+            copies,
+        })
         .collect();
-    work.sort_by(|a, b| a.2.cmp(&b.2));
-    let discs = work.iter().filter(|w| w.1).count();
+    images.sort_by(|a, b| a.path.cmp(&b.path));
+    let discs = images.iter().filter(|i| i.disc).count();
     eprintln!(
-        "{} images, {} unique ({} cards, {discs} discs); {frames} frames each",
+        "{} images, {} unique ({} cards, {discs} discs)",
         paths.len(),
-        work.len(),
-        work.len() - discs
+        images.len(),
+        images.len() - discs
     );
+    Ok((images, load_errors))
+}
 
-    // Panics are reported per image rather than printed.
+/// The message of a caught panic.
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// Runs `job` on every image across all cores, returning the results in
+/// the images' order. Loading errors are collected; panics inside `job`
+/// are caught and passed to it as `Err` with the panic message, without
+/// being printed.
+pub(crate) fn run_all<T: Send>(
+    images: Vec<Image>,
+    job: impl Fn(&Image, Result<System, String>) -> T + Sync,
+) -> Vec<(Image, T)> {
     std::panic::set_hook(Box::new(|_| {}));
-    let queue = Mutex::new(work.into_iter().enumerate().collect::<Vec<_>>());
+    let total = images.len();
+    let queue = Mutex::new(images.into_iter().enumerate().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
-    let errors = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
                 loop {
-                    let Some((index, (crc, disc, path, copies))) = queue.lock().unwrap().pop()
-                    else {
+                    let Some((index, image)) = queue.lock().unwrap().pop() else {
                         break;
                     };
-                    let system = match load(&path, disc) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            errors.lock().unwrap().push(e);
-                            continue;
-                        }
-                    };
-                    let model = system.model();
-                    let outcome = match catch_unwind(AssertUnwindSafe(|| run_one(system, frames))) {
-                        Ok((status, detail, is_static, silent, frame)) => Outcome {
-                            path,
-                            crc,
-                            copies,
-                            model,
-                            disc,
-                            status,
-                            detail,
-                            is_static,
-                            silent,
-                            frame: Some(frame),
-                        },
-                        Err(payload) => {
-                            let msg = payload
-                                .downcast_ref::<String>()
-                                .cloned()
-                                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                                .unwrap_or_default();
-                            Outcome {
-                                path,
-                                crc,
-                                copies,
-                                model,
-                                disc,
-                                status: Status::Crash,
-                                detail: msg,
-                                is_static: false,
-                                silent: false,
-                                frame: None,
-                            }
-                        }
-                    };
+                    let system = load(&image.path, image.disc);
+                    let result = job(&image, system);
                     let mut results = results.lock().unwrap();
-                    results.push((index, outcome));
+                    results.push((index, image, result));
                     if results.len() % 50 == 0 {
-                        eprintln!("  {} done", results.len());
+                        eprintln!("  {} of {total} done", results.len());
                     }
                 }
             });
@@ -330,11 +325,67 @@ pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
     });
     let _ = std::panic::take_hook();
     let mut results = results.into_inner().unwrap();
-    results.sort_by_key(|(i, _)| *i);
-    let results: Vec<Outcome> = results.into_iter().map(|(_, o)| o).collect();
-    load_errors.extend(errors.into_inner().unwrap());
+    results.sort_by_key(|(i, ..)| *i);
+    results
+        .into_iter()
+        .map(|(_, image, r)| (image, r))
+        .collect()
+}
 
-    write_report(dir, out, frames, &results, &load_errors)
+pub fn sweep(dir: &Path, out: &Path, frames: u64) -> Result<(), String> {
+    let (images, mut load_errors) = unique_images(dir)?;
+    eprintln!("{frames} frames each");
+    let results = run_all(images, |_, system| {
+        system.map(|system| {
+            let model = system.model();
+            let run = catch_unwind(AssertUnwindSafe(|| run_one(system, frames)))
+                .map_err(|p| panic_message(&*p));
+            (model, run)
+        })
+    });
+    let mut outcomes = Vec::new();
+    for (image, result) in results {
+        let Image {
+            key: crc,
+            disc,
+            path,
+            copies,
+        } = image;
+        let (model, run) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                load_errors.push(e);
+                continue;
+            }
+        };
+        outcomes.push(match run {
+            Ok((status, detail, is_static, silent, frame)) => Outcome {
+                path,
+                crc,
+                copies,
+                model,
+                disc,
+                status,
+                detail,
+                is_static,
+                silent,
+                frame: Some(frame),
+            },
+            Err(msg) => Outcome {
+                path,
+                crc,
+                copies,
+                model,
+                disc,
+                status: Status::Crash,
+                detail: msg,
+                is_static: false,
+                silent: false,
+                frame: None,
+            },
+        });
+    }
+    write_report(dir, out, frames, &outcomes, &load_errors)
 }
 
 fn display_name(dir: &Path, path: &Path) -> String {

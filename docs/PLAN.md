@@ -61,5 +61,9 @@
     boot past a warning screen.
 14. **Debugger** ✅ A second window with CPU, code, memory and video state,
     breakpoints and stepping by instruction, call, line or frame.
-15. **Next:** browser build; accuracy follow-ups as games turn them up. CI waits until
+15. **Regression check** ✅ `posthu-tool regress record/check`: picture
+    and audio hashes every 10 seconds over a whole collection, with old,
+    new and difference contact sheets for what changed. Baselines stay out
+    of git.
+16. **Next:** browser build; accuracy follow-ups as games turn them up. CI waits until
     the repository is public (Linux and macOS, CPU vectors cached and pinned).

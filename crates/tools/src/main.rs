@@ -27,9 +27,14 @@
 //! posthu-tool rewindcheck <file> <frames>  record a rewind buffer, step back through it, report its cost
 //! posthu-tool sweep <dir> <out-dir> [frames]
 //!                                          compatibility report for a collection
+//! posthu-tool regress record <dir> <baseline-dir> [frames]
+//!                                          record what every image shows and plays
+//! posthu-tool regress check <dir> <baseline-dir> <out-dir> [filter ...]
+//!                                          rerun and report images that changed
 //! ```
 
 mod dump;
+mod regress;
 mod sheet;
 mod sweep;
 
@@ -118,6 +123,8 @@ const USAGE: &str = "usage:
   posthu-tool statecheck <file> <frames>
   posthu-tool rewindcheck <file> <frames>
   posthu-tool sweep <dir> <out-dir> [frames]
+  posthu-tool regress record <dir> <baseline-dir> [frames]
+  posthu-tool regress check <dir> <baseline-dir> <out-dir> [filter ...]
   posthu-tool wav <file> <frames> <out.wav> [frame:buttons ...]";
 
 fn main() -> ExitCode {
@@ -168,6 +175,27 @@ fn main() -> ExitCode {
                 Ok(n) => sweep::sweep(Path::new(&args[1]), Path::new(&args[2]), n.unwrap_or(1800)),
                 Err(_) => Err(format!("frame count must be a number, got {:?}", args[3])),
             }
+        }
+        Some("regress")
+            if args.get(1).map(String::as_str) == Some("record")
+                && (4..=5).contains(&args.len()) =>
+        {
+            match args.get(4).map(|n| n.parse::<u64>()).transpose() {
+                Ok(n) => regress::record(
+                    Path::new(&args[2]),
+                    Path::new(&args[3]),
+                    n.unwrap_or(regress::DEFAULT_FRAMES),
+                ),
+                Err(_) => Err(format!("frame count must be a number, got {:?}", args[4])),
+            }
+        }
+        Some("regress") if args.get(1).map(String::as_str) == Some("check") && args.len() >= 5 => {
+            regress::check(
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+                Path::new(&args[4]),
+                &args[5..],
+            )
         }
         Some("dis") if (3..=5).contains(&args.len()) => {
             let addr = u16::from_str_radix(args[2].trim_start_matches('$'), 16);

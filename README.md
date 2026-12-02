@@ -71,7 +71,8 @@ colours, shown with credit to their authors. The programs themselves are not par
   [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Tools:** headless runner, instruction tracer with beam position,
   disassembler, VRAM, palette and sprite dumps, audio recorder, save-state
-  verifier, and the compatibility sweep with contact sheets.
+  verifier, the compatibility sweep with contact sheets, and a regression
+  check that reports which games look or sound different after a change.
 - **Clean-room and BSD licensed:** written from documentation, not from
   other emulators' source. The composite colour table comes from Kitrinx's
   MIT-licensed palette generator; see [THIRD_PARTY.md](THIRD_PARTY.md).
@@ -238,6 +239,27 @@ cargo test --release
 ```
 
 Without the vectors, the CPU vector test is skipped (it prints a note).
+
+### Regression check against a game collection
+
+`regress` runs every unique image in a folder for a minute with the
+sweep's scripted presses, and records a hash of the picture and of the
+audio every 10 seconds, with the pictures themselves. After a change,
+`check` runs them again and lists the images that differ, with the first
+checkpoint where the picture or the audio changed, and contact sheets of
+the old picture, the new one and the changed pixels. It exits with an
+error if anything changed; record again once the changes are understood.
+
+```sh
+cargo run --release -p posthu-tools -- regress record roms/ reports/regress/cards
+cargo run --release -p posthu-tools -- regress check roms/ reports/regress/cards reports/regress/out
+cargo run --release -p posthu-tools -- regress check roms/ reports/regress/cards reports/regress/out galaga "r-type"
+```
+
+The last form runs only the images whose path contains one of the words.
+Discs need `POSTHU_BIOS` as above. A baseline holds pictures of the games,
+so keep it in `reports/` (ignored by git); the whole card collection takes
+about 5 minutes and 25 MB.
 
 ## Documentation
 

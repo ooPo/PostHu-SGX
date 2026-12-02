@@ -178,6 +178,7 @@ dependencies = [
 name = "posthu-tools"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "posthu-core",
 ]
 

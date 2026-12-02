@@ -12,3 +12,5 @@ path = "src/main.rs"
 
 [dependencies]
 posthu-core.workspace = true
+# Already in the build through the CHD reader; compresses regression frames.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
