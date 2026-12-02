@@ -95,16 +95,13 @@ pub struct Joypad {
     multitap: bool,
     pads: [u16; MULTITAP_PORTS],
     /// The pads are 6-button pads, and which of their two states shows.
-    #[serde(default)]
     six_button: bool,
-    #[serde(default)]
     extra_state: bool,
     /// Pad the multitap currently routes to the port.
     selected: usize,
     sel: bool,
     clr: bool,
     /// A CD-ROM unit is attached (bit 7 reads low).
-    #[serde(default)]
     cd_attached: bool,
 }
 

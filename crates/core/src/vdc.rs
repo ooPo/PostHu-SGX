@@ -105,15 +105,12 @@ pub struct Vdc {
     /// Burst mode: background and sprites were both off when the frame
     /// began, so the VDC shows no picture this frame and leaves VRAM to the
     /// CPU and DMA.
-    #[serde(default)]
     burst: bool,
     /// A VRAM-to-VRAM DMA was started during the active display and waits
     /// for the vertical blank.
-    #[serde(default)]
     vram_dma_pending: bool,
     /// MWR's VRAM and sprite access widths (bits 0-3), which take effect
     /// at the start of the vertical blank (HuC6270 manual).
-    #[serde(default)]
     access_widths: u16,
 
     // Scratch buffers for one line.

@@ -96,8 +96,10 @@ pub const VISIBLE_LINES: u32 = 240;
 
 /// Save state header: magic, then format version and card CRC-32.
 const STATE_MAGIC: [u8; 4] = *b"SGXS";
-/// Bumped whenever the saved machine layout changes.
-const STATE_VERSION: u32 = 2;
+/// Bumped whenever the saved machine layout changes: bincode stores fields
+/// in order with no names, so `#[serde(default)]` cannot keep old states
+/// loadable, and a state from another layout must be refused.
+const STATE_VERSION: u32 = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StateError {
@@ -361,9 +363,7 @@ pub struct System {
     line_drawn: bool,
     /// Master cycles into the current line at which the horizontal blank
     /// ends, and whether it has.
-    #[serde(default)]
     blank_end_at: u32,
-    #[serde(default)]
     blank_ended: bool,
     /// Master cycles into the current line at which it is drawn.
     draw_at: u32,
