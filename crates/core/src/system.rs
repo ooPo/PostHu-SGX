@@ -102,7 +102,7 @@ const STATE_MAGIC: [u8; 4] = *b"SGXS";
 /// ([`crate::state_codec`]) stores fields in order with no names, so
 /// `#[serde(default)]` cannot keep old states loadable, and a state from
 /// another layout must be refused.
-const STATE_VERSION: u32 = 4;
+const STATE_VERSION: u32 = 5;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StateError {
@@ -640,12 +640,17 @@ impl System {
 
     /// Captures the whole machine. The card ROM is not included, so a state
     /// can only be restored with the same card loaded (checked by CRC).
+    ///
+    /// The CD unit's buffers, whose length changes from frame to frame,
+    /// come last: everything before them keeps its position from one
+    /// state to the next, which keeps rewind's differences small.
     pub fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(160 * 1024);
         out.extend(STATE_MAGIC);
         out.extend(STATE_VERSION.to_le_bytes());
         out.extend(self.bus.cart.crc32().to_le_bytes());
-        state_codec::encode_into(&mut out, self).expect("machine state encodes");
+        let buffers = self.bus.cd.as_ref().map(CdUnit::buffers);
+        state_codec::encode_into(&mut out, &(self, buffers)).expect("machine state encodes");
         out
     }
 
@@ -665,8 +670,13 @@ impl System {
         if crc != self.bus.cart.crc32() {
             return Err(StateError::OtherCard);
         }
-        let mut restored: System =
+        let (mut restored, buffers): (System, Option<crate::cd::Buffers>) =
             state_codec::decode(&data[header..]).map_err(|_| StateError::Corrupt)?;
+        match (&mut restored.bus.cd, buffers) {
+            (Some(cd), Some(buffers)) => cd.restore_buffers(buffers),
+            (None, None) => {}
+            _ => return Err(StateError::Corrupt),
+        }
         restored.bus.cart.take_rom_from(&mut self.bus.cart);
         if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
             new.take_disc_from(old);

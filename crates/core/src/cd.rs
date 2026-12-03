@@ -117,8 +117,12 @@ pub struct CdUnit {
     phase: Phase,
     req: bool,
     drive_data: u8,
+    // The buffers whose length varies are saved after the rest of the
+    // machine ([`CdUnit::buffers`]), so in rewind the rest keeps its
+    // position from one state to the next.
+    #[serde(skip)]
     command: Vec<u8>,
-    #[serde(with = "crate::state_codec::bytes")]
+    #[serde(skip)]
     buffer: Vec<u8>,
     buffer_pos: usize,
     /// Sectors still to read, and the next one.
@@ -138,6 +142,7 @@ pub struct CdUnit {
     /// The CD audio sector being played (with the frame carried over from
     /// the last). Saved: without it a restored state skips the rest of the
     /// sector, which run-ahead would do every frame.
+    #[serde(skip)]
     audio_frames: Vec<(i16, i16)>,
     audio_pos: f64,
 
@@ -154,8 +159,31 @@ pub struct CdUnit {
     sample_phase: u64,
     /// Mixed samples not yet added to the PSG's output (saved, so a
     /// restored state plays on without a gap).
+    #[serde(skip)]
     output: Vec<f32>,
     super_card_id: Option<bool>,
+}
+
+/// [`CdUnit::buffers`], for saving.
+#[derive(serde::Serialize)]
+pub(crate) struct BuffersRef<'a> {
+    #[serde(with = "crate::state_codec::bytes")]
+    command: &'a [u8],
+    #[serde(with = "crate::state_codec::bytes")]
+    buffer: &'a [u8],
+    audio_frames: &'a [(i16, i16)],
+    output: &'a [f32],
+}
+
+/// The same, loaded.
+#[derive(serde::Deserialize)]
+pub(crate) struct Buffers {
+    #[serde(with = "crate::state_codec::bytes")]
+    command: Vec<u8>,
+    #[serde(with = "crate::state_codec::bytes")]
+    buffer: Vec<u8>,
+    audio_frames: Vec<(i16, i16)>,
+    output: Vec<f32>,
 }
 
 impl CdUnit {
@@ -218,6 +246,23 @@ impl CdUnit {
     /// Re-attaches the disc after loading a save state.
     pub(crate) fn take_disc_from(&mut self, other: &mut CdUnit) {
         self.disc = other.disc.take();
+    }
+
+    /// The buffers whose length varies, for saving at the end of a state.
+    pub(crate) fn buffers(&self) -> BuffersRef<'_> {
+        BuffersRef {
+            command: &self.command,
+            buffer: &self.buffer,
+            audio_frames: &self.audio_frames,
+            output: &self.output,
+        }
+    }
+
+    pub(crate) fn restore_buffers(&mut self, b: Buffers) {
+        self.command = b.command;
+        self.buffer = b.buffer;
+        self.audio_frames = b.audio_frames;
+        self.output = b.output;
     }
 
     /// IRQ2 output.

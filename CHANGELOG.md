@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Rewind in CD games** now goes back several minutes, as in card games.
+  It used to reach only a couple of seconds back.
+- **Faster:** emulation is 25-47% faster, and save states, run-ahead and
+  rewind cost a fraction of what they did.
+- **Save states from 0.1.0 no longer load** (the format changed to fix
+  rewind). In-game saves in backup RAM (`.brm` files) are not affected.
+
 ## 0.1.0 (2026-12-02)
 
 The first release of PostHu-SGX, a PC Engine, TurboGrafx-16, SuperGrafx

@@ -191,19 +191,32 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 serialised with serde in the emulator's own encoding (`state_codec.rs`):
 fixed-width little-endian fields in order, `u64` lengths, `u32` enum
 variants. That is the layout bincode 1 writes by default, which the
-emulator used until it was declared unmaintained; matching it kept
-version 4 states loadable. Fixed widths also keep rewind's differences
-small, as a changed field never moves the ones after it. The card ROM, the frame's pixels and scratch
-buffers are not stored; derived tables (RGB palette, volume table, bank map)
-are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
-struct changes: fields are stored by position without names, so
-`#[serde(default)]` cannot keep older states loadable, and a state from
-another layout must be refused rather than misread (now version 4).
-Everything that affects what the machine does next must be in the state,
-buffers included: until version 4 the CD audio sector being played was
-left out, so a restored state skipped the rest of it. Run-ahead (below)
-restores a state every frame and would have skipped CD music constantly. `posthu-tool statecheck` verifies that a restored machine runs
-identically to the original.
+emulator used until it was declared unmaintained. Large buffers (RAM,
+VRAM) are copied whole rather than item by item, with the same bytes.
+
+Rewind keeps each older state as its XOR with the next, so fields should
+stay where they are from one state to the next. Fixed widths see to that,
+and anything whose length changes between frames goes at the very end:
+since version 5, the CD unit's command, data, audio sector and mixed
+audio buffers follow the rest of the machine. Before, they sat in the
+middle and moved everything after them, so nearly every CD state was
+kept whole and the rewind budget held about 2 seconds of a CD game
+instead of minutes. Rewind also handles states of different lengths: the
+shared part is XORed and the older state's extra bytes kept as they are.
+
+The card ROM, the frame's pixels and scratch buffers are not stored;
+derived tables (RGB palette, volume table, bank map) are rebuilt on load.
+Bump `STATE_VERSION` in `system.rs` whenever a saved struct changes:
+fields are stored by position without names, so `#[serde(default)]`
+cannot keep older states loadable, and a state from another layout must
+be refused rather than misread (now version 5). Everything that affects
+what the machine does next must be in the state, buffers included: until
+version 4 the CD audio sector being played was left out, so a restored
+state skipped the rest of it. Run-ahead (below) restores a state every
+frame and would have skipped CD music constantly. `posthu-tool
+statecheck` verifies that a restored machine runs identically to the
+original, and `posthu-tool rewindcheck` that rewind steps back exactly
+and what it costs.
 
 ### Run-ahead
 

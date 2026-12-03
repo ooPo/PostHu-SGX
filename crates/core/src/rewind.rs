@@ -5,23 +5,44 @@
 //! bytes squeezed out), so stepping back is one decode, and the oldest
 //! entries can be dropped from the front when the buffer is full. Most of
 //! the machine is unchanged from frame to frame, so a difference is
-//! usually a few kilobytes.
+//! usually a few kilobytes. States may differ in length (a CD game's audio
+//! buffers come and go at the end of its state): the part they share is
+//! XORed and the older one's extra bytes are kept as they are.
 
 use std::collections::VecDeque;
 
 /// How to get from a newer state back to the one before it.
-enum Delta {
-    /// The older state XORed with the newer one, run-length encoded.
-    Xor(Vec<u8>),
-    /// The older state whole (when the two differ in length).
-    Full(Vec<u8>),
+struct Delta {
+    /// The older state's length.
+    len: usize,
+    /// The older state XORed with the newer one over the length they
+    /// share, run-length encoded.
+    xor: Vec<u8>,
+    /// The older state's bytes past the newer one's end.
+    tail: Vec<u8>,
 }
 
 impl Delta {
-    fn len(&self) -> usize {
-        match self {
-            Delta::Xor(d) | Delta::Full(d) => d.len(),
+    /// How to get back to `older` from `newer`.
+    fn new(older: &[u8], newer: &[u8]) -> Self {
+        let shared = older.len().min(newer.len());
+        Delta {
+            len: older.len(),
+            xor: encode_xor(&older[..shared], &newer[..shared]),
+            tail: older[shared..].to_vec(),
         }
+    }
+
+    /// Turns the newer state back into the older one.
+    fn apply(&self, state: &mut Vec<u8>) {
+        let shared = self.len.min(state.len());
+        apply_xor(&mut state[..shared], &self.xor);
+        state.truncate(self.len);
+        state.extend_from_slice(&self.tail);
+    }
+
+    fn bytes(&self) -> usize {
+        self.xor.len() + self.tail.len()
     }
 }
 
@@ -136,18 +157,14 @@ impl Rewind {
     /// Records a new state.
     pub fn push(&mut self, state: Vec<u8>) {
         if !self.newest.is_empty() {
-            let delta = if self.newest.len() == state.len() {
-                Delta::Xor(encode_xor(&self.newest, &state))
-            } else {
-                Delta::Full(std::mem::take(&mut self.newest))
-            };
-            self.used += delta.len();
+            let delta = Delta::new(&self.newest, &state);
+            self.used += delta.bytes();
             self.deltas.push_back(delta);
             while self.used > self.budget {
                 let Some(old) = self.deltas.pop_front() else {
                     break;
                 };
-                self.used -= old.len();
+                self.used -= old.bytes();
             }
         }
         self.newest = state;
@@ -157,11 +174,8 @@ impl Rewind {
     /// the newest. None when there is nothing older.
     pub fn pop(&mut self) -> Option<&[u8]> {
         let delta = self.deltas.pop_back()?;
-        self.used -= delta.len();
-        match delta {
-            Delta::Xor(d) => apply_xor(&mut self.newest, &d),
-            Delta::Full(state) => self.newest = state,
-        }
+        self.used -= delta.bytes();
+        delta.apply(&mut self.newest);
         Some(&self.newest)
     }
 }
@@ -202,7 +216,7 @@ mod tests {
     fn budget_drops_the_oldest_and_lengths_may_change() {
         let mut r = Rewind::new(1000);
         r.push(vec![1; 3000]);
-        r.push(vec![2; 10]); // different length: stored whole, over budget
+        r.push(vec![2; 10]); // the older one's tail is kept: over budget
         assert_eq!(r.len(), 0, "dropped to stay within the budget");
         let mut r = Rewind::new(10_000);
         r.push(vec![1; 3000]);
@@ -210,6 +224,26 @@ mod tests {
         r.push(vec![3; 10]);
         assert_eq!(r.pop().unwrap(), &[2; 10]);
         assert_eq!(r.pop().unwrap(), &[1; 3000]);
+    }
+
+    #[test]
+    fn a_changing_tail_keeps_differences_small() {
+        // A fixed part that changes a little, then a buffer whose length
+        // changes every step, as in a CD game's state.
+        let with_tail = |step: u32| {
+            let mut s = state(step, 50_000);
+            s.extend((0..(step * 37) % 3000).map(|i| (i ^ step) as u8));
+            s
+        };
+        let mut r = Rewind::new(1 << 22);
+        for step in 0..100 {
+            r.push(with_tail(step));
+        }
+        let held = r.bytes() - with_tail(99).len();
+        assert!(held < 99 * 3200, "no whole states kept: {held}");
+        for step in (0..99).rev() {
+            assert_eq!(r.pop().unwrap(), with_tail(step).as_slice());
+        }
     }
 
     #[test]

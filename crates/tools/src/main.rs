@@ -640,6 +640,7 @@ fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
     let mut rewind = posthu_core::rewind::Rewind::new(64 << 20);
     let mut recorded = Vec::new(); // (frame, state hash)
     let mut frame_hashes = Vec::new();
+    let mut audio = Vec::new();
     let mut push_time = std::time::Duration::ZERO;
     for n in 0..frames {
         if n % 2 == 0 {
@@ -651,6 +652,9 @@ fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
         }
         system.set_pad(0, pad(n));
         system.run_frame();
+        // Collected every frame, as the app does.
+        audio.clear();
+        system.drain_audio(&mut audio);
         frame_hashes.push(system.frame().hash());
     }
     let pushes = recorded.len();
@@ -675,6 +679,8 @@ fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
     for n in 0..start {
         sys.set_pad(0, pad(n));
         sys.run_frame();
+        audio.clear();
+        sys.drain_audio(&mut audio);
     }
     again
         .load_state(&sys.save_state())
@@ -682,6 +688,8 @@ fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
     for n in start..frames {
         again.set_pad(0, pad(n));
         again.run_frame();
+        audio.clear();
+        again.drain_audio(&mut audio);
         if again.frame().hash() != frame_hashes[n as usize] {
             return Err(format!("replay differs at frame {n}"));
         }
