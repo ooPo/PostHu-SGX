@@ -15,6 +15,11 @@
 //! the emulator had its own encoding still load. Fixed widths matter for
 //! rewind as well: a field that changes keeps its position, so the XOR of
 //! two states is zero everywhere else (see [`crate::rewind`]).
+//!
+//! Large buffers are copied whole rather than an item at a time: mark a
+//! `Vec<u8>` field `#[serde(with = "state_codec::bytes")]` and a `Vec<u16>`
+//! field `#[serde(with = "state_codec::words")]`. Neither changes the
+//! encoding, only its speed.
 
 use serde::de::{self, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser::{self, Serialize};
@@ -47,7 +52,72 @@ type Result<T> = std::result::Result<T, Error>;
 
 /// Appends `value`'s encoding to `out`.
 pub fn encode_into<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<()> {
-    value.serialize(&mut Encoder { out })
+    value.serialize(&mut Encoder { out, words: false })
+}
+
+/// `#[serde(with = "state_codec::bytes")]`: a `Vec<u8>` copied whole.
+pub mod bytes {
+    use serde::{Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(v)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct Bytes;
+        impl de::Visitor<'_> for Bytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(v.to_vec())
+            }
+        }
+        d.deserialize_byte_buf(Bytes)
+    }
+}
+
+/// The newtype name that tells the encoder a byte string is really 16-bit
+/// words, so its length is written as a count of words (see [`words`]).
+const WORDS: &str = "\0state_codec::words";
+
+/// `#[serde(with = "state_codec::words")]`: a `Vec<u16>` copied whole, as
+/// little-endian bytes. Only this module's encoder understands it.
+pub mod words {
+    use super::WORDS;
+    use serde::{Deserializer, Serializer, de};
+
+    struct AsBytes<'a>(&'a [u16]);
+
+    impl serde::Serialize for AsBytes<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let bytes: Vec<u8> = self.0.iter().flat_map(|w| w.to_le_bytes()).collect();
+            s.serialize_bytes(&bytes)
+        }
+    }
+
+    pub fn serialize<S: Serializer>(v: &[u16], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_newtype_struct(WORDS, &AsBytes(v))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u16>, D::Error> {
+        struct Words;
+        impl de::Visitor<'_> for Words {
+            type Value = Vec<u16>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("16-bit words")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Vec<u16>, E> {
+                Ok(v.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&w| u16::from_le_bytes(w))
+                    .collect())
+            }
+        }
+        d.deserialize_newtype_struct(WORDS, Words)
+    }
 }
 
 /// Decodes a value that fills `data` exactly.
@@ -65,6 +135,8 @@ pub fn decode<'de, T: serde::Deserialize<'de>>(data: &'de [u8]) -> Result<T> {
 
 struct Encoder<'a> {
     out: &'a mut Vec<u8>,
+    /// The next byte string is 16-bit words (see [`words`]).
+    words: bool,
 }
 
 impl Encoder<'_> {
@@ -146,7 +218,12 @@ impl ser::Serializer for &mut Encoder<'_> {
         self.serialize_bytes(v.as_bytes())
     }
     fn serialize_bytes(self, v: &[u8]) -> Result<()> {
-        self.length(Some(v.len()))?;
+        let items = if std::mem::take(&mut self.words) {
+            v.len() / 2
+        } else {
+            v.len()
+        };
+        self.length(Some(items))?;
         self.out.extend(v);
         Ok(())
     }
@@ -169,9 +246,10 @@ impl ser::Serializer for &mut Encoder<'_> {
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
+        name: &'static str,
         value: &T,
     ) -> Result<()> {
+        self.words = name == WORDS;
         value.serialize(self)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
@@ -411,9 +489,16 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value> {
+        if name == WORDS {
+            let count = self.length()?;
+            let len = count
+                .checked_mul(2)
+                .ok_or_else(|| Error(format!("{count} words too many")))?;
+            return visitor.visit_borrowed_bytes(self.take(len)?);
+        }
         visitor.visit_newtype_struct(self)
     }
 
@@ -639,6 +724,44 @@ mod tests {
         .concat();
         assert_eq!(out, expected);
         assert_eq!(decode::<Sample>(&out).unwrap(), sample());
+    }
+
+    #[derive(Serialize, Deserialize, PartialEq, Debug)]
+    struct Plain {
+        bytes: Vec<u8>,
+        words: Vec<u16>,
+        tag: u8,
+    }
+
+    #[derive(Serialize, Deserialize, PartialEq, Debug)]
+    struct Whole {
+        #[serde(with = "bytes")]
+        bytes: Vec<u8>,
+        #[serde(with = "words")]
+        words: Vec<u16>,
+        tag: u8,
+    }
+
+    #[test]
+    fn whole_buffers_encode_as_items_do() {
+        let plain = Plain {
+            bytes: (0..=255).collect(),
+            words: vec![0x1234, 0xFFFF, 0, 0x8001],
+            tag: 7,
+        };
+        let whole = Whole {
+            bytes: plain.bytes.clone(),
+            words: plain.words.clone(),
+            tag: 7,
+        };
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        encode_into(&mut a, &plain).unwrap();
+        encode_into(&mut b, &whole).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(decode::<Whole>(&a).unwrap(), whole);
+        for len in 0..a.len() {
+            assert!(decode::<Whole>(&a[..len]).is_err(), "cut to {len}");
+        }
     }
 
     #[test]

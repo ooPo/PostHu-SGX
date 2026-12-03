@@ -145,6 +145,7 @@ pub fn work_ram_size(model: Model) -> usize {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bus {
     pub cart: Cartridge,
+    #[serde(with = "crate::state_codec::bytes")]
     pub ram: Vec<u8>,
     /// The (first) VDC.
     pub vdc: Vdc,

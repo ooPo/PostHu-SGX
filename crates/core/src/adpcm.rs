@@ -38,6 +38,7 @@ const INDEX_ADJUST: [i8; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Adpcm {
+    #[serde(with = "crate::state_codec::bytes")]
     ram: Vec<u8>,
     latch: u16,
     read_ptr: u16,

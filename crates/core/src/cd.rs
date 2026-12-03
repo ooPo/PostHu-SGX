@@ -99,6 +99,7 @@ pub struct CdUnit {
     #[serde(skip)]
     sectors_read: u64,
     /// 64 KiB of RAM at banks $80-$87.
+    #[serde(with = "crate::state_codec::bytes")]
     pub ram: Vec<u8>,
 
     // Interface registers.
@@ -117,6 +118,7 @@ pub struct CdUnit {
     req: bool,
     drive_data: u8,
     command: Vec<u8>,
+    #[serde(with = "crate::state_codec::bytes")]
     buffer: Vec<u8>,
     buffer_pos: usize,
     /// Sectors still to read, and the next one.

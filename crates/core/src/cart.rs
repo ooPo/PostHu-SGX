@@ -92,11 +92,18 @@ pub enum Hardware {
     /// following 512 KiB pages appears at $40-$7F.
     StreetFighter2 { page: u8 },
     /// Populous: 32 KiB of RAM at banks $40-$43.
-    Populous { ram: Vec<u8> },
+    Populous {
+        #[serde(with = "crate::state_codec::bytes")]
+        ram: Vec<u8>,
+    },
     /// Super System Card (CD-ROM² System 3.0): 192 KiB of RAM at $68-$7F.
     /// `us` marks the TurboGrafx-CD version, whose card bus is wired
     /// bit-reversed: registers on the card read back reversed.
-    SuperSystemCard { ram: Vec<u8>, us: bool },
+    SuperSystemCard {
+        #[serde(with = "crate::state_codec::bytes")]
+        ram: Vec<u8>,
+        us: bool,
+    },
 }
 
 fn empty_bank_map() -> [usize; 128] {

@@ -44,6 +44,7 @@ pub struct Vce {
     control: u8,
     /// Colour table address (9 bits).
     addr: u16,
+    #[serde(with = "crate::state_codec::words")]
     palette: Vec<u16>,
     /// `palette` converted to 0x00RRGGBB.
     #[serde(skip, default = "blank_rgb")]

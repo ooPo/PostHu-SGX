@@ -78,8 +78,10 @@ const LINES_PER_FRAME: u32 = 263;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vdc {
+    #[serde(with = "crate::state_codec::words")]
     vram: Vec<u16>,
     /// Sprite attribute table: 64 sprites × 4 words, filled by SATB DMA.
+    #[serde(with = "crate::state_codec::words")]
     sat: Vec<u16>,
     regs: [u16; 0x20],
     /// Address register: selects which register ports 2/3 access.

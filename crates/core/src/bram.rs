@@ -14,6 +14,7 @@ const FORMATTED_HEADER: [u8; 8] = *b"HUBM\x00\x88\x10\x80";
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BackupRam {
+    #[serde(with = "crate::state_codec::bytes")]
     data: Vec<u8>,
     unlocked: bool,
     /// Set by writes; cleared by whoever saves it to disk.

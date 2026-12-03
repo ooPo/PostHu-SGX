@@ -94,6 +94,7 @@ pub struct ArcadeCard {
     /// Allocated on the first write; until then every byte reads 0. Most
     /// CD games never touch the card, and their save states (taken every
     /// frame by run-ahead and rewind) then leave out 2 MiB of zeros.
+    #[serde(with = "crate::state_codec::bytes")]
     ram: Vec<u8>,
     ports: [Port; 4],
     shift: u32,
