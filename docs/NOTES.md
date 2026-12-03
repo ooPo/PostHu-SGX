@@ -188,10 +188,15 @@ register layout in `arcade.rs`. Attached for CD games by default (setting
 ## Save states
 
 `SGXS`, format version (u32), card CRC-32 (u32), then the machine
-serialised with bincode. The card ROM, the frame's pixels and scratch
+serialised with serde in the emulator's own encoding (`state_codec.rs`):
+fixed-width little-endian fields in order, `u64` lengths, `u32` enum
+variants. That is the layout bincode 1 writes by default, which the
+emulator used until it was declared unmaintained; matching it kept
+version 4 states loadable. Fixed widths also keep rewind's differences
+small, as a changed field never moves the ones after it. The card ROM, the frame's pixels and scratch
 buffers are not stored; derived tables (RGB palette, volume table, bank map)
 are rebuilt on load. Bump `STATE_VERSION` in `system.rs` whenever a saved
-struct changes: bincode stores fields by position without names, so
+struct changes: fields are stored by position without names, so
 `#[serde(default)]` cannot keep older states loadable, and a state from
 another layout must be refused rather than misread (now version 4).
 Everything that affects what the machine does next must be in the state,

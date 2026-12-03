@@ -318,7 +318,9 @@ mod tests {
     #[test]
     fn ram_is_allocated_by_the_first_write() {
         let mut card = ArcadeCard::new();
-        let empty = bincode::serialize(&card).unwrap().len();
+        let mut state = Vec::new();
+        crate::state_codec::encode_into(&mut state, &card).unwrap();
+        let empty = state.len();
         assert!(
             empty < 1024,
             "an unused card's state is small: {empty} bytes"

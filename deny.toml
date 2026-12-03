@@ -5,13 +5,6 @@
 [graph]
 all-features = true
 
-[advisories]
-ignore = [
-    # bincode 1 is unmaintained but has no known flaw. Save states use it;
-    # move to another format the next time STATE_VERSION has to change.
-    { id = "RUSTSEC-2025-0141", reason = "save states; replace at the next state version change" },
-]
-
 [licenses]
 # Permissive licences only, all compatible with shipping under BSD-3-Clause
 # with the notices in THIRD_PARTY_LICENSES.txt.

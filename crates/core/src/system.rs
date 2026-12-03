@@ -15,6 +15,7 @@ use crate::disc::Disc;
 use crate::frame::Frame;
 use crate::joypad::Joypad;
 use crate::psg::Psg;
+use crate::state_codec;
 use crate::trace::{Entry, Event, Trace};
 use crate::vce::{DotClock, Vce};
 use crate::vdc::{Layers, Vdc};
@@ -97,9 +98,10 @@ pub const VISIBLE_LINES: u32 = 240;
 
 /// Save state header: magic, then format version and card CRC-32.
 const STATE_MAGIC: [u8; 4] = *b"SGXS";
-/// Bumped whenever the saved machine layout changes: bincode stores fields
-/// in order with no names, so `#[serde(default)]` cannot keep old states
-/// loadable, and a state from another layout must be refused.
+/// Bumped whenever the saved machine layout changes: the encoding
+/// ([`crate::state_codec`]) stores fields in order with no names, so
+/// `#[serde(default)]` cannot keep old states loadable, and a state from
+/// another layout must be refused.
 const STATE_VERSION: u32 = 4;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -642,7 +644,7 @@ impl System {
         out.extend(STATE_MAGIC);
         out.extend(STATE_VERSION.to_le_bytes());
         out.extend(self.bus.cart.crc32().to_le_bytes());
-        bincode::serialize_into(&mut out, self).expect("machine state serialises");
+        state_codec::encode_into(&mut out, self).expect("machine state encodes");
         out
     }
 
@@ -663,7 +665,7 @@ impl System {
             return Err(StateError::OtherCard);
         }
         let mut restored: System =
-            bincode::deserialize(&data[header..]).map_err(|_| StateError::Corrupt)?;
+            state_codec::decode(&data[header..]).map_err(|_| StateError::Corrupt)?;
         restored.bus.cart.take_rom_from(&mut self.bus.cart);
         if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
             new.take_disc_from(old);

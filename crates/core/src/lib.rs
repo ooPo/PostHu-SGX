@@ -20,6 +20,7 @@ pub mod joypad;
 pub mod png;
 pub mod psg;
 pub mod rewind;
+mod state_codec;
 pub mod system;
 pub mod trace;
 pub mod vce;

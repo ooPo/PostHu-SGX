@@ -53,7 +53,7 @@ include their licence notices.
 |---|---|---|
 | [SDL3](https://libsdl.org) (through the `sdl3` and `sdl3-sys` crates) | Window, graphics, sound and input | Zlib (SDL3, `sdl3-sys`), MIT (`sdl3`) |
 | [`chd`](https://crates.io/crates/chd) and its decompressors (`claxon`, `lzma-rust2`, `flate2`, `zlib-rs` and others) | Reading `.chd` CD images | BSD-3-Clause (`chd`), Apache-2.0, MIT, Zlib |
-| [`serde`](https://serde.rs) and `bincode` | Save states | MIT / Apache-2.0 |
+| [`serde`](https://serde.rs) | Save states | MIT / Apache-2.0 |
 
 The full list, with versions, is in `Cargo.lock`; `cargo metadata` shows
 each crate's licence. Every crate is under MIT, Apache-2.0, BSD-2-Clause,
