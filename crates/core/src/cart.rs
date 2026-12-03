@@ -131,6 +131,18 @@ impl fmt::Debug for Cartridge {
 }
 
 impl Cartridge {
+    /// Whether a loaded state's card values fit this card (`self`, whose
+    /// ROM the state will use).
+    pub(crate) fn state_ok(&self, loaded: &Cartridge) -> bool {
+        loaded.model == self.model
+            && match &loaded.hardware {
+                Hardware::None => true,
+                Hardware::StreetFighter2 { page } => *page < 4,
+                Hardware::Populous { ram } => ram.len() == 0x8000,
+                Hardware::SuperSystemCard { ram, .. } => ram.len() == 0x3_0000,
+            }
+    }
+
     /// Builds a cartridge from raw image bytes.
     pub fn from_bytes(mut bytes: Vec<u8>, model: Model) -> Result<Self, CartError> {
         // A dump is a whole number of banks; an extra 512 bytes is a copier header.

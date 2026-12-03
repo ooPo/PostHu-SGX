@@ -15,6 +15,8 @@ pub const SAMPLE_RATE: u32 = 48_000;
 
 /// Master clock cycles per PSG clock.
 const MASTER_PER_PSG_CLOCK: u32 = 6;
+/// Master cycles `Psg::run` lets build up before making their sound.
+const MAX_PENDING: u32 = 1 << 19;
 /// The PSG clock is 39_375_000 / 11 Hz (master 236.25 MHz / 11, divided by 6).
 /// Sample timing uses this exact ratio: each PSG clock advances a phase by
 /// `SAMPLE_RATE * 11`, and a sample is due every `PSG_CLOCK_NUMERATOR`.
@@ -200,6 +202,20 @@ impl Default for Psg {
 }
 
 impl Psg {
+    /// Whether a loaded state's values are ones the PSG can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.channels.iter().all(|ch| {
+            ch.wave_pos < 32
+                && ch.write_pos < 32
+                && ch.gain_left.is_finite()
+                && ch.gain_right.is_finite()
+        }) && self.dc_in.iter().chain(&self.dc_out).all(|v| v.is_finite())
+            // Sound still to make: no more than `run` defers.
+            && self.pending < MAX_PENDING
+            && self.master_remainder < MASTER_PER_PSG_CLOCK
+            && self.phase < PSG_CLOCK_NUMERATOR
+    }
+
     pub fn new() -> Self {
         Self {
             channels: Default::default(),
@@ -317,7 +333,7 @@ impl Psg {
     pub fn run(&mut self, master: u32) {
         self.pending += master;
         // Bound the deferred work (and the u32) to about a frame.
-        if self.pending >= 1 << 19 {
+        if self.pending >= MAX_PENDING {
             self.catch_up();
         }
     }

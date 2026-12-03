@@ -187,6 +187,23 @@ pub(crate) struct Buffers {
 }
 
 impl CdUnit {
+    /// Whether a loaded state's values are ones the CD unit can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.ram.len() == 0x1_0000
+            && self.adpcm.state_ok()
+            && self.buffer_pos <= self.buffer.len()
+            // The sector being played, with one frame carried over.
+            && self.audio_frames.len() <= RAW_SECTOR / 4 + 1
+            && (0.0..=(RAW_SECTOR / 4 + 1) as f64).contains(&self.audio_pos)
+            && [self.cdda_volume, self.adpcm_volume, self.fade_step]
+                .iter()
+                .all(|v| v.is_finite())
+            && self.output.len() <= MAX_BUFFERED
+            // Audio still to make: no more than one call to `run` defers.
+            && self.pending < MAX_PENDING
+            && self.sample_phase < PHASE_PER_SAMPLE
+    }
+
     /// A CD unit with `disc` in the drive. `super_card` is `Some` with a
     /// Super System Card inserted (`Some(true)` for the US one), which
     /// answers at $18C5-$18C7.

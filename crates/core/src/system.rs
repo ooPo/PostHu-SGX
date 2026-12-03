@@ -677,6 +677,9 @@ impl System {
             (None, None) => {}
             _ => return Err(StateError::Corrupt),
         }
+        if !restored.state_ok(&self.bus.cart) {
+            return Err(StateError::Corrupt);
+        }
         restored.bus.cart.take_rom_from(&mut self.bus.cart);
         if let (Some(new), Some(old)) = (&mut restored.bus.cd, &mut self.bus.cd) {
             new.take_disc_from(old);
@@ -689,6 +692,29 @@ impl System {
         restored.trace = self.trace.take();
         *self = restored;
         Ok(())
+    }
+
+    /// Whether a loaded state's values are ones this machine, with `card`
+    /// in it, can hold: a damaged state must not make it misbehave later.
+    fn state_ok(&self, card: &Cartridge) -> bool {
+        let b = &self.bus;
+        let model = card.model();
+        b.cart.state_ok(card)
+            && b.ram.len() == work_ram_size(model)
+            && b.sgx.is_some() == (model == Model::SuperGrafx)
+            && b.vdc.state_ok()
+            && b.sgx.as_ref().is_none_or(|s| s.vdc2.state_ok())
+            && b.vce.state_ok()
+            && b.psg.state_ok()
+            && b.bram.as_ref().is_none_or(BackupRam::state_ok)
+            && b.cd.as_ref().is_none_or(CdUnit::state_ok)
+            && b.arcade.as_ref().is_none_or(ArcadeCard::state_ok)
+            && self.frame.height() == VISIBLE_LINES as usize
+            && [256, 341, 512].contains(&self.frame.width())
+            && self.line < LINES_PER_FRAME
+            && self.line_pos < MASTER_PER_LINE
+            && self.blank_end_at < MASTER_PER_LINE
+            && self.draw_at < MASTER_PER_LINE
     }
 
     /// The backup RAM, if present (for saving to disk).
@@ -1328,6 +1354,38 @@ mod tests {
             b.load_state(&state[..state.len() / 2]),
             Err(StateError::Corrupt)
         );
+    }
+
+    #[test]
+    fn states_with_impossible_values_are_refused() {
+        // Each damage, found by fuzzing (fuzz/), would have made the
+        // machine panic or run out of memory after loading.
+        let damages: [fn(&mut System); 4] = [
+            |s| s.frame.resize(256, 10),
+            |s| s.line = LINES_PER_FRAME,
+            |s| s.line_pos = u32::MAX,
+            |s| s.bus.ram.truncate(16),
+        ];
+        for (i, damage) in damages.iter().enumerate() {
+            let mut a = System::new(busy_cart());
+            a.run_frame();
+            damage(&mut a);
+            let mut b = System::new(busy_cart());
+            assert_eq!(
+                b.load_state(&a.save_state()),
+                Err(StateError::Corrupt),
+                "damage {i}"
+            );
+            b.run_frame();
+        }
+        let mut a = System::new(busy_cart());
+        a.run_frame();
+        let mut b = System::new(busy_cart());
+        assert_eq!(b.load_state(&a.save_state()), Ok(()), "undamaged");
+        // The same card as a SuperGrafx game: same CRC, other machine.
+        let sgx = Cartridge::from_bytes(busy_cart().rom().to_vec(), Model::SuperGrafx).unwrap();
+        let sgx_state = System::new(sgx).save_state();
+        assert_eq!(b.load_state(&sgx_state), Err(StateError::Corrupt));
     }
 
     #[test]

@@ -79,6 +79,15 @@ impl Default for Adpcm {
 }
 
 impl Adpcm {
+    /// Whether a loaded state's values are ones the ADPCM unit can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.ram.len() == 0x1_0000
+            && self.step_index < STEPS.len()
+            && self.rate < 16
+            // Playback can stop with up to one step's phase left over.
+            && self.phase < crate::psg::SAMPLE_RATE + RATE_BASE_HZ
+    }
+
     /// The 64 KiB sample RAM (for debug dumps).
     pub fn ram(&self) -> &[u8] {
         &self.ram

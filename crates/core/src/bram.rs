@@ -28,6 +28,11 @@ impl Default for BackupRam {
 }
 
 impl BackupRam {
+    /// Whether a loaded state's values are ones the backup RAM can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.data.len() == BRAM_SIZE
+    }
+
     /// A formatted, empty backup RAM.
     pub fn new() -> Self {
         let mut data = vec![0; BRAM_SIZE];

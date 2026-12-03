@@ -175,6 +175,11 @@ impl Default for Vdc {
 }
 
 impl Vdc {
+    /// Whether a loaded state's values are ones the VDC can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.vram.len() == VRAM_WORDS && self.sat.len() == 256 && self.ar < 0x20
+    }
+
     pub fn new() -> Self {
         Self {
             vram: vec![0; VRAM_WORDS],

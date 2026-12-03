@@ -65,6 +65,11 @@ fn blank_rgb() -> [u32; 512] {
 }
 
 impl Vce {
+    /// Whether a loaded state's values are ones the VCE can hold.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.palette.len() == 512 && self.addr < 512
+    }
+
     /// Recomputes the RGB cache from the palette (after loading a state).
     pub(crate) fn rebuild_rgb(&mut self) {
         let gray = self.grayscale();

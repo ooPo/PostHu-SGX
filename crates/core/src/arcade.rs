@@ -122,6 +122,12 @@ fn shift_by(value: u32, amount: u8, rotate: bool) -> u32 {
 }
 
 impl ArcadeCard {
+    /// Whether a loaded state's values are ones the card can hold: its RAM
+    /// is allocated whole or not at all.
+    pub(crate) fn state_ok(&self) -> bool {
+        self.ram.is_empty() || self.ram.len() == RAM_SIZE
+    }
+
     pub fn new() -> Self {
         Self {
             ram: Vec::new(),
