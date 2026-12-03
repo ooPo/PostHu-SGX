@@ -73,8 +73,19 @@
     and the line each change is drawn on.
 18. **Run-ahead** ✅ Up to 3 frames, off by default; the machine state
     stays exactly as without it.
-19. **Next:** accuracy follow-ups as games turn them up (more CD coverage).
-    Mid-line register changes are not planned: the HuC6270 manual says
-    the chip takes scroll changes once per line (see NOTES.md). A browser build
-    is not planned. CI waits until the repository is public (Linux and
-    macOS, CPU vectors cached and pinned).
+19. **Public release** ✅ CI on Linux, Windows and macOS (formatting,
+    Clippy, tests with the CPU vectors cached and pinned, `cargo deny`).
+    A tag builds the downloads: Linux and Windows in 0.1.0 (2026-12-02),
+    plus a universal macOS app from the next release; the app has an
+    icon on every system.
+20. **Speed and robustness** ✅ Backgrounds drawn a tile at a time
+    (25-47% faster); the emulator's own save-state encoding in place of
+    bincode, with large buffers copied whole; CD rewind fixed (state
+    version 5); fuzz targets for save states, cue sheets, CHD images and
+    cards, with loaded states checked for values the machine could never
+    hold and damaged CHDs refused.
+21. **Next:** try the Linux download on a desktop; hardware test programs
+    for the open timing questions; accuracy follow-ups as games turn them
+    up (more CD coverage). Mid-line register changes are not planned: the
+    HuC6270 manual says the chip takes scroll changes once per line (see
+    NOTES.md). A browser build is not planned.

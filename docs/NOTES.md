@@ -102,6 +102,13 @@ pregap is among them, otherwise the pregap plays as silence. Audio is stored
 big-endian and swapped on reading. The local-disc test checks that each CHD
 in `cdroms/` gives the same track table and the same bytes as its cue sheet.
 
+Damaged files: the crate (0.4.0) can divide by zero on old headers,
+index out of bounds while decoding, and size allocations and work from
+the header (found by fuzzing). So the header is checked first (no more
+than a 99-minute CD; hunks a whole number of CD frames, at most
+1 MiB), and panics inside the crate are caught and reported as damaged
+data.
+
 ### Drive and audio
 
 | Area | Current choice | Source and doubts |
@@ -122,7 +129,9 @@ in `cdroms/` gives the same track table and the same bytes as its cue sheet.
 2 MiB through four ports at $1A00-$1A3F (also banks $40-$43), a 32-bit
 shift/rotate register at $1AE0-$1AE5, and ID $10/$51 at $1AFE/$1AFF;
 register layout in `arcade.rs`. Attached for CD games by default (setting
-`arcade_card`, `POSTHU_ARCADE=0` in the tools to leave it out).
+`arcade_card`, `POSTHU_ARCADE=0` in the tools to leave it out). Its 2 MiB
+is only allocated when a game first writes to it, so the many CD games
+that never use the card don't carry it in every save state.
 
 | Area | Current choice | Source and doubts |
 |---|---|---|
@@ -218,6 +227,15 @@ statecheck` verifies that a restored machine runs identically to the
 original, and `posthu-tool rewindcheck` that rewind steps back exactly
 and what it costs.
 
+A loaded state is checked before it is used: each part has a `state_ok`
+that refuses values the machine could never hold (a frame of the wrong
+size, an index past its table, RAM of the wrong length, a SuperGrafx
+state for a PC Engine, more sound still to make than a frame produces).
+Fuzzing found that such values crashed the emulator or ran it out of
+memory. Every card and disc in the regression collections passed the
+check after every instruction of a minute's play, so it should
+refuse no state a game can produce.
+
 ### Run-ahead
 
 `System::run_frame_ahead` runs the frame, saves the state, runs up to 3
@@ -225,9 +243,11 @@ more frames with the same buttons, and restores the state, keeping the last
 frame's picture and the first frame's sound. Afterwards the machine is
 byte-for-byte where plain running leaves it, sound included (checked on
 cards, SuperGrafx and every test disc). The frontend leaves it out while
-fast-forwarding, rewinding or with the debugger open. Cost: with 2 frames,
-cards run at about 300 fps and CD games (whose states carry the Arcade
-Card's 2 MB) at about 170, against about 1,000 without it.
+fast-forwarding, rewinding or with the debugger open. Cost: with 2 frames
+of run-ahead, each frame shown takes three frames of emulation plus a
+save and a load (12-30 µs, or 0.3 ms for a game using the Arcade Card),
+so about 400 fps against 1,000-1,400 without it (worked out from
+`posthu-tool bench`).
 
 ### Rewind
 
@@ -237,9 +257,11 @@ the XOR with the state after it, with runs of zeros squeezed out, so
 stepping back is one decode and the oldest entries drop off the front.
 Holding rewind loads one older state per displayed frame and runs a frame
 to show it (2× speed, silent). Measured with `posthu-tool rewindcheck`
-over a minute of play: cards ~0.5 KB per entry (hours fit), CD games
-~40 KB (about a minute fits, as disc data keeps streaming in); recording
-costs 0.6-1.9 ms per frame.
+over a minute of play: cards ~0.5 KB per entry (over an hour fits), CD
+games 1-2.5 KB (a quarter to half an hour); recording costs 0.03 ms per
+frame for a card, 0.2 ms for a CD game and 1.1 ms for one using the
+Arcade Card. Each older state is compared with the next in 64-byte
+blocks, so long unchanged stretches (most of RAM) cost little.
 
 ## Known game issues
 

@@ -1,13 +1,14 @@
+<img src="assets/posthu-sgx.png" width="128" align="right" alt="PostHu-SGX icon: a game card">
+
 # PostHu-SGX
 
 *A Post-Human SuperGrafx Emulator*
 
 PostHu-SGX emulates NEC's PC Engine family: the PC Engine, the TurboGrafx-16
 and the rare SuperGrafx, with its second video chip and priority mixer, plus
-the CD-ROM² add-on. It is
-written in Rust from public hardware documentation, with a small, portable
-emulation core, an SDL3 desktop app and a set of command-line tools for
-testing and debugging.
+the CD-ROM² add-on. It is written in Rust from public hardware
+documentation, with a small, portable emulation core, an SDL3 desktop app
+and a set of command-line tools for testing and debugging.
 
 The aim is accuracy you can check. The CPU is validated against 204,000
 instruction test vectors and its cycle counts against the HuC6280 manual;
@@ -105,14 +106,19 @@ Ready-built Linux, Windows and macOS versions are on the
 [releases page](https://github.com/ooPo/PostHu-SGX/releases), with the
 command-line tool and the licence notices of every library they contain.
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and
-build from source for the latest changes.
+build from source for the latest changes. None of them is signed by a
+publisher, so the first start needs a confirmation:
 
-The macOS app runs on Apple Silicon and Intel Macs with macOS 11 or
-later. It isn't notarised by Apple, so the first time you open it macOS
-refuses: choose *Done*, then open *System Settings > Privacy & Security*,
-find the message about PostHu-SGX near the bottom and choose *Open
-Anyway*. (On macOS 14 and earlier, Control-click the app and choose
-*Open* instead.)
+- **Windows** (64-bit): SmartScreen may warn that the program is
+  unrecognised. Choose *More info*, then *Run anyway*.
+- **macOS** 11 or later, on Apple Silicon or Intel: the app isn't
+  notarised by Apple, so the first time you open it macOS refuses. Choose
+  *Done*, then open *System Settings > Privacy & Security*, find the
+  message about PostHu-SGX near the bottom and choose *Open Anyway*. (On
+  macOS 14 and earlier, Control-click the app and choose *Open* instead.)
+- **Linux** (64-bit): needs glibc 2.35 or later (Ubuntu 22.04 or newer,
+  or the like), a desktop with X11 or Wayland, and ALSA, PulseAudio or
+  PipeWire sound.
 
 On Linux, to add PostHu-SGX to your desktop's menu with its icon, copy
 the files from the download into place:
@@ -153,7 +159,8 @@ needs CMake and both Rust targets:
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 The app is `target/release/posthu-sgx`. CI builds and tests it on Linux,
-Windows and macOS; day-to-day play testing has been on macOS.
+Windows and macOS; day-to-day play testing has been on macOS, and the
+release downloads have also been tried on Windows.
 
 `.chd` support uses the BSD-licensed [`chd`](https://crates.io/crates/chd)
 crate and its pure-Rust decompressors; build with `--no-default-features` to
@@ -269,7 +276,9 @@ before the rename is moved there on first start). It contains:
 - `saves/`: backup RAM per game (`<game>.brm`), written whenever a game
   changes it and on exit.
 - `states/`: save states (`<game>.<slot>.state`). States are tied to the
-  exact card image (by CRC) and to the emulator's state format version.
+  exact card image (by CRC) and to the emulator's state format version,
+  so a new release may not load states from an older one (the changelog
+  says when); backup RAM saves always carry over.
 - `screenshots/`.
 
 Backup RAM (as on a Duo or with a Tennokoe) is present by default, so games
@@ -315,6 +324,10 @@ cargo test --release
 
 Without the vectors, the CPU vector test is skipped (it prints a note).
 
+The code that reads files people supply (save states, cue sheets, `.chd`
+images and card images) also has fuzz targets, which feed it millions of
+damaged inputs; see [fuzz/README.md](fuzz/README.md).
+
 ### Regression check against a game collection
 
 `regress` runs every unique image in a folder for a minute with the
@@ -344,14 +357,18 @@ about 5 minutes and 25 MB.
 | [docs/NOTES.md](docs/NOTES.md) | How each part of the hardware is modelled, and the source of each rule: a manual, a game, a calibration or an assumption |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Sweep results, visible changes and known issues |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Documentation the emulator is written from (titles only; copies are kept outside git) |
+| [fuzz/README.md](fuzz/README.md) | Fuzzing the file readers |
 
 ## Layout
 
-| Crate | Purpose |
+| Directory | Purpose |
 |---|---|
 | `crates/core` | Emulation core. No platform dependencies. |
 | `crates/frontend` | SDL3 desktop app (`posthu-sgx`). |
 | `crates/tools` | Headless runner and diagnostics (`posthu-tool`). |
+| `fuzz` | Fuzz targets (a separate workspace, nightly Rust). |
+| `assets` | The app icon (`icon.svg`) and the files made from it by `scripts/make-icons.py`, plus the Linux desktop entry. |
+| `scripts` | CPU test vector download, licence notices, the macOS app bundle, icons. |
 
 ## Contributing
 

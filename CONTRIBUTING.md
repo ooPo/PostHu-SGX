@@ -67,5 +67,8 @@ licence against the list in `deny.toml`, along with security advisories.
 - Emulation changes should come with a test where one is practical, and
   a note of which games they were checked with. If you have a game
   collection, run the regression check (see the README) before and after.
+- The icon is drawn in `assets/icon.svg`; after changing it, run
+  `scripts/make-icons.py` (needs `rsvg-convert`, and macOS for the
+  `.icns`) and commit the files it makes.
 - By contributing, you agree that your contribution is licensed under the
   project's BSD 3-Clause licence.

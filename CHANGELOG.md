@@ -11,12 +11,14 @@
   Anyway* in *System Settings > Privacy & Security* (on macOS 14 and
   earlier, Control-click the app and choose *Open*). Settings, saves and
   screenshots go in `~/Library/Application Support/PostHu-SGX`.
-- **Rewind in CD games** now goes back several minutes, as in card games.
-  It used to reach only a couple of seconds back.
+- **Rewind in CD games** now goes back about a quarter of an hour. It
+  used to reach only a couple of seconds back.
 - **Faster:** emulation is 25-47% faster, and save states, run-ahead and
   rewind cost a fraction of what they did.
 - **Damaged files:** a damaged save state or `.chd` image is refused with
   a message instead of crashing or hanging the emulator.
+- **posthu-tool bench** measures emulation speed and the cost of a save
+  state, for checking that a change made things faster.
 - **Save states from 0.1.0 no longer load** (the format changed to fix
   rewind). In-game saves in backup RAM (`.brm` files) are not affected.
 
