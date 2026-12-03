@@ -174,7 +174,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "posthu-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chd",
  "serde",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "posthu-sgx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "posthu-core",
  "sdl3",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "posthu-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "posthu-core",

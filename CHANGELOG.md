@@ -1,22 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-03)
 
-- **An icon:** for the Windows `.exe`, the window, and on Linux a
-  desktop menu entry (see the README for where to copy it).
-- **macOS:** `scripts/macos-app.sh` builds a Mac app, with the icon, for
-  Apple Silicon and Intel (macOS 11 or later). There is no macOS download
-  yet: build it from source as the README describes.
+Faster emulation, much longer rewind in CD games, sturdier file loading,
+and an icon. Downloads are for 64-bit Linux and Windows; on macOS, build
+from source (see the README).
+
+**Save states from 0.1.0 no longer load** (the format changed to fix
+rewind). In-game saves in backup RAM (`.brm` files) are not affected.
+
 - **Rewind in CD games** now goes back about a quarter of an hour. It
   used to reach only a couple of seconds back.
 - **Faster:** emulation is 25-47% faster, and save states, run-ahead and
   rewind cost a fraction of what they did.
 - **Damaged files:** a damaged save state or `.chd` image is refused with
   a message instead of crashing or hanging the emulator.
+- **An icon:** for the Windows `.exe`, the window, and on Linux a
+  desktop menu entry (see the README for where to copy it).
+- **macOS:** `scripts/macos-app.sh` builds a Mac app, with the icon, for
+  Apple Silicon and Intel (macOS 11 or later). There is no macOS download
+  yet.
 - **posthu-tool bench** measures emulation speed and the cost of a save
   state, for checking that a change made things faster.
-- **Save states from 0.1.0 no longer load** (the format changed to fix
-  rewind). In-game saves in backup RAM (`.brm` files) are not affected.
+
+### First launch
+
+- **Windows:** the program isn't signed, so SmartScreen may warn that it
+  is unrecognised. Choose *More info*, then *Run anyway*.
+- **Linux:** needs glibc 2.35 or later (Ubuntu 22.04 or newer), a
+  desktop with X11 or Wayland, and ALSA, PulseAudio or PipeWire sound.
+- Settings, saves and screenshots stay where 0.1.0 put them.
 
 ## 0.1.0 (2026-12-02)
 
