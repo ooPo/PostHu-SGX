@@ -102,20 +102,15 @@ emulates; the project is not affiliated with or endorsed by them.
 
 ## Downloads
 
-Ready-built Linux, Windows and macOS versions are on the
+Ready-built Linux and Windows versions are on the
 [releases page](https://github.com/ooPo/PostHu-SGX/releases), with the
 command-line tool and the licence notices of every library they contain.
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and
-build from source for the latest changes. None of them is signed by a
-publisher, so the first start needs a confirmation:
+build from source for the latest changes, or on macOS. Neither is signed
+by a publisher, so the first start needs a confirmation:
 
 - **Windows** (64-bit): SmartScreen may warn that the program is
   unrecognised. Choose *More info*, then *Run anyway*.
-- **macOS** 11 or later, on Apple Silicon or Intel: the app isn't
-  notarised by Apple, so the first time you open it macOS refuses. Choose
-  *Done*, then open *System Settings > Privacy & Security*, find the
-  message about PostHu-SGX near the bottom and choose *Open Anyway*. (On
-  macOS 14 and earlier, Control-click the app and choose *Open* instead.)
 - **Linux** (64-bit): needs glibc 2.35 or later (Ubuntu 22.04 or newer,
   or the like), a desktop with X11 or Wayland, and ALSA, PulseAudio or
   PipeWire sound.
@@ -153,10 +148,12 @@ cargo build --release
 cargo test
 ```
 
-On macOS, `scripts/macos-app.sh <dir>` builds the downloadable
-`PostHu-SGX.app` (for Apple Silicon and Intel, SDL3 included), which
-needs CMake and both Rust targets:
-`rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+On macOS, `scripts/macos-app.sh <dir>` builds `PostHu-SGX.app`, with its
+icon, for Apple Silicon and Intel with SDL3 included (macOS 11 or
+later), which needs CMake and both Rust targets:
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`. It is
+signed ad hoc, so a copy moved to another Mac needs *Open Anyway* in
+*System Settings > Privacy & Security* the first time.
 
 The app is `target/release/posthu-sgx`. CI builds and tests it on Linux,
 Windows and macOS; day-to-day play testing has been on macOS, and the

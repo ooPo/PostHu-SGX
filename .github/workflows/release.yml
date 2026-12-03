@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the Linux, Windows and macOS downloads and
+# Pushing a tag such as v0.1.0 builds the Linux and Windows downloads and
 # creates a draft GitHub release with them, its notes taken from
 # CHANGELOG.md; publish the draft by hand after checking it.
 #
@@ -43,12 +43,14 @@ jobs:
             rustflags: -C target-feature=+crt-static
             cmake_toolchain: .github/msvc-static-crt.cmake
           # One app for Apple Silicon and Intel, built by
-          # scripts/macos-app.sh.
-          - os: macos-latest
-            target: macos-universal
-            exe: ""
+          # scripts/macos-app.sh. Left out for now: GitHub's macOS runners
+          # time out before the build finishes. The macOS steps below stay
+          # ready for when this comes back.
+          # - os: macos-latest
+          #   target: macos-universal
+          #   exe: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -133,7 +135,7 @@ jobs:
             echo "::error::posthu-sgx.exe still needs the Visual C++ runtime DLL"
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ARCHIVE }}
@@ -147,8 +149,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

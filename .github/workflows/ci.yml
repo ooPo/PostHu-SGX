@@ -31,7 +31,7 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_SDL_DEPS
       - uses: Swatinem/rust-cache@v2
@@ -46,7 +46,7 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Advisories, licences, duplicate versions and sources, as set in
       # deny.toml.
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -69,7 +69,7 @@ jobs:
           - os: macos-latest
             features: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_SDL_DEPS
@@ -81,7 +81,7 @@ jobs:
       # vector test is skipped.
       - if: runner.os == 'Linux'
         id: vectors
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/external
           key: cpu-tests-${{ hashFiles('scripts/fetch-cpu-tests.sh') }}
@@ -101,7 +101,7 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the rust-version from Cargo.toml
         run: |
           v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)

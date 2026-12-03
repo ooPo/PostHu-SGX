@@ -75,8 +75,9 @@
     stays exactly as without it.
 19. **Public release** ✅ CI on Linux, Windows and macOS (formatting,
     Clippy, tests with the CPU vectors cached and pinned, `cargo deny`).
-    A tag builds the downloads: Linux and Windows in 0.1.0 (2026-12-02),
-    plus a universal macOS app from the next release; the app has an
+    A tag builds the Linux and Windows downloads (0.1.0, 2026-12-02);
+    `scripts/macos-app.sh` builds a universal macOS app, not yet in the
+    release workflow as GitHub's macOS runners time out. The app has an
     icon on every system.
 20. **Speed and robustness** ✅ Backgrounds drawn a tile at a time
     (25-47% faster); the emulator's own save-state encoding in place of
