@@ -38,6 +38,8 @@ for bin in posthu-sgx posthu-tool; do
         "target/x86_64-apple-darwin/release/$bin"
 done
 
+cp assets/PostHu-SGX.icns "$app/Contents/Resources/"
+
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -49,6 +51,8 @@ cat > "$app/Contents/Info.plist" <<EOF
     <string>PostHu-SGX</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.oopo.posthu-sgx</string>
+    <key>CFBundleIconFile</key>
+    <string>PostHu-SGX</string>
     <key>CFBundleExecutable</key>
     <string>posthu-sgx</string>
     <key>CFBundlePackageType</key>
