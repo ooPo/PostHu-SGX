@@ -187,7 +187,22 @@ impl Disc {
 
     #[cfg(feature = "chd")]
     fn open_chd(path: &Path) -> Result<Self, DiscError> {
-        let (reader, chd_tracks) = crate::chd_image::ChdReader::open(path)?;
+        Self::from_chd(crate::chd_image::ChdReader::open(path)?)
+    }
+
+    /// Opens a `.chd` image held in memory (for tests and fuzzing).
+    #[cfg(feature = "chd")]
+    pub fn from_chd_bytes(bytes: Vec<u8>) -> Result<Self, DiscError> {
+        Self::from_chd(crate::chd_image::ChdReader::from_bytes(
+            bytes,
+            Path::new("(memory).chd"),
+        )?)
+    }
+
+    #[cfg(feature = "chd")]
+    fn from_chd(
+        (reader, chd_tracks): (crate::chd_image::ChdReader, Vec<crate::chd_image::ChdTrack>),
+    ) -> Result<Self, DiscError> {
         let mut files = Vec::new();
         let mut tracks = Vec::new();
         let mut lba = 0;
