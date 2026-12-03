@@ -3,7 +3,7 @@
        contacts across the top, a black panel, a label and a finger grip,
        on the macOS icon grid (an 824-unit body centred on a 1024 canvas).
        Original artwork, under the project's BSD 3-Clause licence.
-       Regenerate the .icns with scripts/make-icons.sh. -->
+       Regenerate the icons with scripts/make-icons.py. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#3a2a7a"/>

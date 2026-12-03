@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PostHu-SGX
+GenericName=PC Engine / SuperGrafx emulator
+Comment=Play PC Engine, SuperGrafx and CD games
+Exec=posthu-sgx %f
+Icon=posthu-sgx
+Terminal=false
+Categories=Game;Emulator;

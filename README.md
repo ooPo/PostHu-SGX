@@ -114,6 +114,16 @@ find the message about PostHu-SGX near the bottom and choose *Open
 Anyway*. (On macOS 14 and earlier, Control-click the app and choose
 *Open* instead.)
 
+On Linux, to add PostHu-SGX to your desktop's menu with its icon, copy
+the files from the download into place:
+
+```sh
+mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/256x256/apps
+cp posthu-sgx posthu-tool ~/.local/bin/
+cp io.github.oopo.posthu-sgx.desktop ~/.local/share/applications/
+cp posthu-sgx.png ~/.local/share/icons/hicolor/256x256/apps/
+```
+
 ## Building
 
 Requires Rust 1.89 or later (from [rustup](https://rustup.rs)) and the

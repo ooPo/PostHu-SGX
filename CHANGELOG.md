@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **An icon:** the app has one on every system: the macOS app, the
+  Windows `.exe`, the window, and on Linux a desktop menu entry (see the
+  README for where to copy it).
 - **macOS download:** an app for Apple Silicon and Intel Macs (macOS 11
   or later), with nothing else to install. It isn't notarised by Apple:
   the first time, macOS refuses to open it; choose *Done*, then *Open

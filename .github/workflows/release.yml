@@ -88,6 +88,9 @@ jobs:
           else
             cp target/release/posthu-sgx${{ matrix.exe }} target/release/posthu-tool${{ matrix.exe }} "$dir/"
           fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp assets/io.github.oopo.posthu-sgx.desktop assets/posthu-sgx.png "$dir/"
+          fi
           cp README.md CHANGELOG.md THIRD_PARTY.md "$dir/"
           cp LICENSE "$dir/LICENSE.txt"
           if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
@@ -121,6 +124,11 @@ jobs:
             exit
           fi
           target/release/posthu-sgx${{ matrix.exe }} --version
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The icon's largest image must be inside the .exe.
+            python -c "import sys; sys.exit(open('assets/posthu-sgx.png','rb').read() not in open('target/release/posthu-sgx.exe','rb').read())" \
+              || { echo "::error::posthu-sgx.exe has no icon"; exit 1; }
+          fi
           if [ "$RUNNER_OS" = Windows ] && grep -aqi "vcruntime140" target/release/posthu-sgx.exe; then
             echo "::error::posthu-sgx.exe still needs the Visual C++ runtime DLL"
             exit 1

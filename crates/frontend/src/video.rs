@@ -11,6 +11,28 @@ use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::video::{Window, WindowContext};
 
+/// The app's identifier: Linux desktops match windows to their
+/// `.desktop` file and icon with it, and the macOS bundle uses it too.
+pub const APP_ID: &str = "io.github.oopo.posthu-sgx";
+
+/// Gives a window the app icon, on Windows and Linux. On macOS the app
+/// bundle's icon is used, which is sharper in the Dock.
+pub fn set_icon(window: &mut Window) {
+    const SIZE: u32 = 128;
+    // RGBA pixels, made from assets/icon.svg by scripts/make-icons.py.
+    static PIXELS: &[u8; (SIZE * SIZE * 4) as usize] =
+        include_bytes!("../../../assets/window-icon.rgba");
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let mut pixels = PIXELS.to_vec();
+    if let Ok(icon) =
+        sdl3::surface::Surface::from_data(&mut pixels, SIZE, SIZE, SIZE * 4, PixelFormat::RGBA32)
+    {
+        window.set_icon(icon);
+    }
+}
+
 /// Where the picture goes in a window of `out` pixels.
 pub fn display_rect(out: (u32, u32), frame: (usize, usize), settings: &Settings) -> FRect {
     let (out_w, out_h) = (out.0 as f32, out.1 as f32);
@@ -176,7 +198,7 @@ pub struct DebugWindow {
 
 impl DebugWindow {
     pub fn open(video: &sdl3::VideoSubsystem) -> Result<Self, String> {
-        let window = video
+        let mut window = video
             .window(
                 "PostHu-SGX debugger",
                 debugger::WIDTH as u32,
@@ -185,6 +207,7 @@ impl DebugWindow {
             .high_pixel_density()
             .build()
             .map_err(|e| e.to_string())?;
+        set_icon(&mut window);
         let canvas = window.into_canvas();
         let creator = canvas.texture_creator();
         Ok(Self {

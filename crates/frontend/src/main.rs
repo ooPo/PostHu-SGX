@@ -76,12 +76,18 @@ fn main() -> ExitCode {
 }
 
 fn run(path: Option<&Path>) -> Result<(), String> {
+    // Names the app to the desktop and sound system before SDL starts.
+    let _ = sdl3::set_app_metadata(
+        Some("PostHu-SGX"),
+        Some(env!("CARGO_PKG_VERSION")),
+        Some(video::APP_ID),
+    );
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let mut session: Option<Session> = None;
     let mut app = App::new(path, &mut session, &sdl);
 
     let video = sdl.video().map_err(|e| e.to_string())?;
-    let window = video
+    let mut window = video
         .window(
             &app.title(session.as_ref()),
             320 * INITIAL_SCALE,
@@ -91,6 +97,7 @@ fn run(path: Option<&Path>) -> Result<(), String> {
         .high_pixel_density()
         .build()
         .map_err(|e| e.to_string())?;
+    video::set_icon(&mut window);
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
     let mut layers = Layers::new(&creator);
