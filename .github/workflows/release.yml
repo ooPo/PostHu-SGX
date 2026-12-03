@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the Linux and Windows downloads and
+# Pushing a tag such as v0.1.0 builds the Linux, Windows and macOS downloads and
 # creates a draft GitHub release with them, its notes taken from
 # CHANGELOG.md; publish the draft by hand after checking it.
 #
@@ -26,6 +26,9 @@ jobs:
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    # A failed optional build (macOS) doesn't hold back the release: the
+    # draft is made with the other downloads.
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,12 +46,12 @@ jobs:
             rustflags: -C target-feature=+crt-static
             cmake_toolchain: .github/msvc-static-crt.cmake
           # One app for Apple Silicon and Intel, built by
-          # scripts/macos-app.sh. Left out for now: GitHub's macOS runners
-          # time out before the build finishes. The macOS steps below stay
-          # ready for when this comes back.
-          # - os: macos-latest
-          #   target: macos-universal
-          #   exe: ""
+          # scripts/macos-app.sh. Optional, as GitHub's macOS runners
+          # sometimes time out before it starts.
+          - os: macos-latest
+            target: macos-universal
+            exe: ""
+            optional: true
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
