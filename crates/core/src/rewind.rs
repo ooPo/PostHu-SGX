@@ -75,15 +75,27 @@ fn get_varint(data: &[u8], pos: &mut usize) -> usize {
     }
 }
 
+/// The first position from `i` on where `a` and `b` (same length) differ,
+/// or their length. Most of two successive states is the same, so this
+/// compares 64 bytes at a time first.
+fn skip_equal(a: &[u8], b: &[u8], mut i: usize) -> usize {
+    const BLOCK: usize = 64;
+    while i + BLOCK <= a.len() && a[i..i + BLOCK] == b[i..i + BLOCK] {
+        i += BLOCK;
+    }
+    while i < a.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i
+}
+
 /// `a` XOR `b` (same length) as (zero run, literal count, literals)...
 fn encode_xor(a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < a.len() {
         let start = i;
-        while i < a.len() && a[i] == b[i] {
-            i += 1;
-        }
+        i = skip_equal(a, b, i);
         let zeros = i - start;
         let lit_start = i;
         // Literals run until 8 equal bytes in a row (or the end).
@@ -253,6 +265,13 @@ mod tests {
             (vec![5; 300], vec![5; 300]),
             (vec![0; 300], vec![9; 300]),
             ((0..=255).collect::<Vec<u8>>(), (0..=255).rev().collect()),
+            // Differences on either side of 8-byte boundaries, and runs
+            // of equal bytes that don't fill a word.
+            (
+                (0..100).collect(),
+                (0..100).map(|i| if i % 9 == 7 { 0 } else { i }).collect(),
+            ),
+            (vec![1; 21], [vec![1; 7], vec![2], vec![1; 13]].concat()),
         ] {
             let d = encode_xor(&a, &b);
             let mut s = b.clone();
