@@ -720,6 +720,10 @@ fn bench(frames: u64, paths: &[String]) -> Result<(), String> {
     let pad = |n: u64| if n % 120 < 6 { buttons::RUN } else { 0 };
     let mut audio = Vec::new();
     let (mut all_frames, mut all_time) = (0u64, Duration::ZERO);
+    // A missing or unreadable file is reported before the table starts.
+    for path in paths {
+        load_system(Path::new(path))?;
+    }
     println!(
         "{:>9} {:>8} {:>11}  image",
         "frames/s", "× speed", "state µs"
