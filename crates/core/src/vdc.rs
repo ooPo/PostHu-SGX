@@ -538,7 +538,6 @@ impl Vdc {
         }
     }
 
-    /// Draws the current line as palette indices, `display_width()` pixels.
     /// Draws every sprite on a line instead of stopping at 16 cells.
     pub fn set_unlimited_sprites(&mut self, unlimited: bool) {
         self.unlimited_sprites = unlimited;
@@ -548,6 +547,7 @@ impl Vdc {
         self.unlimited_sprites
     }
 
+    /// Draws the current line as palette indices, `display_width()` pixels.
     pub fn render_line(&mut self, out: &mut Vec<u16>) {
         let mut layers = std::mem::take(&mut self.layer_line);
         self.render_layers(&mut layers);

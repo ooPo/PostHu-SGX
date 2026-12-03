@@ -54,6 +54,10 @@ cargo clippy --all-targets
 cargo test --release
 ```
 
+If you add or update a dependency, also run `cargo deny check` (install it
+with `cargo install --locked cargo-deny`). It checks the new dependency's
+licence against the list in `deny.toml`, along with security advisories.
+
 - Keep each pull request to one change, with a commit message that says
   what changed and why.
 - Emulation changes should come with a test where one is practical, and

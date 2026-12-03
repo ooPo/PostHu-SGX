@@ -40,6 +40,17 @@ jobs:
       # The core without .chd support must still build.
       - run: cargo clippy -p posthu-core --all-targets --locked --no-default-features -- -D warnings
 
+  deny:
+    name: Dependencies (cargo deny)
+    # Private repositories pay for Actions minutes; run only once public.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Advisories, licences, duplicate versions and sources, as set in
+      # deny.toml.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   test:
     name: Test (${{ matrix.os }})
     # Private repositories pay for Actions minutes; run only once public.

@@ -318,6 +318,9 @@ impl cpu::Bus for Bus {
             IoTarget::Joypad => self.joypad.read(),
             IoTarget::Arcade(reg) => self.arcade.as_mut().map_or(0xFF, |a| a.read(reg)),
             IoTarget::Cd(offset) => {
+                // The backup RAM's lock shares these ports with the CD
+                // interface, so both see every access: reading $1803 locks
+                // it whether or not a CD unit answers the read.
                 let bram = self.bram.as_mut().map_or(0xFF, |b| b.read_control(offset));
                 match &mut self.cd {
                     Some(cd) => cd.read(offset),
@@ -383,6 +386,8 @@ impl cpu::Bus for Bus {
                     }
                 }
                 IoTarget::Cd(offset) => {
+                    // As for reads: writing $1807 unlocks the backup RAM, and
+                    // the CD interface sees the same write.
                     if let Some(b) = &mut self.bram {
                         b.write_control(offset, value);
                     }
