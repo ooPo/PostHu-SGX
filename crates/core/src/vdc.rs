@@ -576,17 +576,28 @@ impl Vdc {
         let (row, fine_y) = (y / 8, y % 8);
         let mut x = self.regs[BXR] % (map_w * 8);
 
-        for px in out.iter_mut() {
+        // A tile at a time: its map entry and pattern words are read once
+        // for up to 8 pixels. The map is a whole number of tiles wide, so
+        // wrapping around it only happens at a tile's edge.
+        let mut rest = out;
+        while !rest.is_empty() {
             let entry = self.vram_read(row * map_w + x / 8);
             let tile = (entry & 0x0FFF) * 16 + fine_y;
             let (p01, p23) = (self.vram_read(tile), self.vram_read(tile + 8));
-            let bit = 7 - (x % 8);
-            let colour = ((p01 >> bit) & 1)
-                | (((p01 >> (bit + 8)) & 1) << 1)
-                | (((p23 >> bit) & 1) << 2)
-                | (((p23 >> (bit + 8)) & 1) << 3);
-            *px = ((entry >> 12) << 4) | colour;
-            x = (x + 1) % (map_w * 8);
+            let palette = (entry >> 12) << 4;
+            let first = x % 8;
+            let count = usize::from(8 - first).min(rest.len());
+            let (pixels, after) = rest.split_at_mut(count);
+            for (px, column) in pixels.iter_mut().zip(first..) {
+                let bit = 7 - column;
+                let colour = ((p01 >> bit) & 1)
+                    | (((p01 >> (bit + 8)) & 1) << 1)
+                    | (((p23 >> bit) & 1) << 2)
+                    | (((p23 >> (bit + 8)) & 1) << 3);
+                *px = palette | colour;
+            }
+            rest = after;
+            x = (x + count as u16) % (map_w * 8);
         }
     }
 
@@ -909,6 +920,40 @@ mod tests {
         set_reg(&mut vdc, BXR as u8, 8);
         vdc.render_line(&mut line);
         assert_eq!(line[0], 0x35);
+    }
+
+    #[test]
+    fn background_scrolls_within_tiles_and_wraps_around_the_map() {
+        let mut vdc = display();
+        // Tile 0x100's first row: column c has colour c + 1, all four
+        // planes in use.
+        let tile = 0x100u16;
+        let (mut p01, mut p23) = (0u16, 0u16);
+        for column in 0..8 {
+            let (colour, bit) = (column + 1, 7 - column);
+            p01 |= (colour & 1) << bit | ((colour >> 1) & 1) << (bit + 8);
+            p23 |= ((colour >> 2) & 1) << bit | ((colour >> 3) & 1) << (bit + 8);
+        }
+        write_vram(&mut vdc, tile * 16, &[p01]);
+        write_vram(&mut vdc, tile * 16 + 8, &[p23]);
+        // The last two entries of the 32-wide map's first row, palettes 1
+        // and 2; the rest of the row is transparent tile 0.
+        write_vram(&mut vdc, 30, &[(1 << 12) | tile, (2 << 12) | tile]);
+        // Start 3 pixels into entry 31, so the line wraps to entry 0 after
+        // 5 pixels and ends 3 pixels into entry 31 again.
+        set_reg(&mut vdc, BXR as u8, 31 * 8 + 3);
+        start_display(&mut vdc);
+
+        let mut line = Vec::new();
+        vdc.render_line(&mut line);
+        assert_eq!(line.len(), 256);
+        assert_eq!(line[..5], [0x24, 0x25, 0x26, 0x27, 0x28]);
+        assert!(line[5..245].iter().all(|&px| px == 0));
+        assert_eq!(
+            line[245..253],
+            [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]
+        );
+        assert_eq!(line[253..], [0x21, 0x22, 0x23]);
     }
 
     #[test]
