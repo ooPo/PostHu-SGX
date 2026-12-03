@@ -122,7 +122,9 @@ jobs:
             arch -x86_64 "$app" --version || echo "::warning::could not run the x86_64 build (no Rosetta?)"
             codesign --verify --deep --strict mac/PostHu-SGX.app
             # Only Apple's own libraries: nothing for users to install.
-            if otool -L "$app" | tail -n +2 | grep -v -e /System/Library/ -e /usr/lib/; then
+            # Library lines are indented; the others name the file and,
+            # for a universal binary, each architecture.
+            if otool -L "$app" | grep '^[[:space:]]' | grep -v -e /System/Library/ -e /usr/lib/; then
               echo "::error::posthu-sgx needs libraries macOS doesn't have"
               exit 1
             fi
