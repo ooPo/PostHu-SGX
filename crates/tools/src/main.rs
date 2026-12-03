@@ -25,6 +25,8 @@
 //!                                          record audio, print levels
 //! posthu-tool statecheck <file> <frames>   check a restored state runs identically
 //! posthu-tool rewindcheck <file> <frames>  record a rewind buffer, step back through it, report its cost
+//! posthu-tool bench <frames> <file>...     emulation speed, and the cost of a
+//!                                          state save and load (run-ahead, rewind)
 //! posthu-tool sweep <dir> <out-dir> [frames]
 //!                                          compatibility report for a collection
 //! posthu-tool regress record <dir> <baseline-dir> [frames]
@@ -132,6 +134,7 @@ const USAGE: &str = "usage:
   posthu-tool dump <file> <frames> <out-dir> [frame:buttons ...]
   posthu-tool statecheck <file> <frames>
   posthu-tool rewindcheck <file> <frames>
+  posthu-tool bench <frames> <file>...
   posthu-tool sweep <dir> <out-dir> [frames]
   posthu-tool regress record <dir> <baseline-dir> [frames]
   posthu-tool regress check <dir> <baseline-dir> <out-dir> [filter ...]
@@ -229,6 +232,13 @@ fn main() -> ExitCode {
         Some("rewindcheck") if args.len() == 3 => match args[2].parse::<u64>() {
             Ok(frames) => rewind_check(Path::new(&args[1]), frames),
             Err(_) => Err(format!("frame count must be a number, got {:?}", args[2])),
+        },
+        Some("bench") if args.len() >= 3 => match args[1].parse::<u64>() {
+            Ok(frames) if frames > 0 => bench(frames, &args[2..]),
+            _ => Err(format!(
+                "frame count must be a positive number, got {:?}",
+                args[1]
+            )),
         },
         Some("dump") if args.len() >= 4 => match args[2].parse::<u64>() {
             Ok(frames) => {
@@ -680,12 +690,74 @@ fn rewind_check(path: &Path, frames: u64) -> Result<(), String> {
         "{held} of {pushes} states held ({:.1} s of play) in {:.1} MB; state {} KB, \
          difference {:.1} KB on average; {:.2} ms per frame recorded; \
          stepped back through {checked} states, all exact",
-        held as f64 * 2.0 / 59.83,
+        held as f64 * 2.0 / FRAME_RATE,
         bytes as f64 / 1e6,
         state_len / 1024,
         (bytes - state_len) as f64 / (held - 1).max(1) as f64 / 1024.0,
         push_time.as_secs_f64() * 1000.0 / pushes as f64,
     );
+    Ok(())
+}
+
+/// The PC Engine's frame rate: 21.477 MHz master clock / (1365 × 263).
+const FRAME_RATE: f64 = 59.826;
+
+/// Times `frames` frames of each image, as the app runs them (audio
+/// collected every frame, Run pressed now and then to get past title
+/// screens), and a state save and load. Each is the best of three runs
+/// from power-on, to steady the numbers; nothing else should be busy.
+fn bench(frames: u64, paths: &[String]) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    const RUNS: usize = 3;
+    let pad = |n: u64| if n % 120 < 6 { buttons::RUN } else { 0 };
+    let mut audio = Vec::new();
+    let (mut all_frames, mut all_time) = (0u64, Duration::ZERO);
+    println!(
+        "{:>9} {:>8} {:>11}  image",
+        "frames/s", "× speed", "state µs"
+    );
+    for path in paths.iter().map(Path::new) {
+        let mut best = Duration::MAX;
+        let mut system = None;
+        for _ in 0..RUNS {
+            let mut s = load_system(path)?;
+            let start = Instant::now();
+            for n in 0..frames {
+                s.set_pad(0, pad(n));
+                s.run_frame();
+                audio.clear();
+                s.drain_audio(&mut audio);
+            }
+            best = best.min(start.elapsed());
+            system = Some(s);
+        }
+        let mut system = system.expect("RUNS > 0");
+        let mut state_time = Duration::MAX;
+        for _ in 0..RUNS * 10 {
+            let start = Instant::now();
+            let state = system.save_state();
+            system.load_state(&state).map_err(|e| e.to_string())?;
+            state_time = state_time.min(start.elapsed());
+        }
+        let fps = frames as f64 / best.as_secs_f64();
+        println!(
+            "{fps:>9.0} {:>7.1}× {:>11.0}  {}",
+            fps / FRAME_RATE,
+            state_time.as_secs_f64() * 1e6,
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        all_frames += frames;
+        all_time += best;
+    }
+    if paths.len() > 1 {
+        let fps = all_frames as f64 / all_time.as_secs_f64();
+        println!(
+            "{fps:>9.0} {:>7.1}×  {:>10}  all {} images",
+            fps / FRAME_RATE,
+            "",
+            paths.len()
+        );
+    }
     Ok(())
 }
 

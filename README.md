@@ -265,6 +265,7 @@ cargo run -p posthu-tools -- dis game.pce E000 40 600   # disassemble after 600 
 cargo run -p posthu-tools -- dump game.pce 600 out/ 300:run   # palette, tiles, sprites, map, SAT
 cargo run -p posthu-tools -- statecheck game.pce 2400   # save/load a state, check runs match
 cargo run -p posthu-tools -- rewindcheck game.pce 3600  # rewind buffer: cost, and exact stepping back
+cargo run --release -p posthu-tools -- bench 1800 a.pce b.sgx ...  # emulation speed, state save+load time
 cargo run --release -p posthu-tools -- sweep roms/ reports/sweep   # compatibility sweep (cards and discs)
 cargo run --release -p posthu-tools -- regress record|check ...    # regression check, see below
 cargo run -p posthu-tools -- wav game.pce 600 out.wav 300:run   # record audio, print levels
@@ -278,6 +279,10 @@ window app's colours; they use plain RGB by default.
 `POSTHU_BIOS=path/to/system-card.pce` lets the tools run `.cue`/`.chd` images;
 `POSTHU_BIOS_US` optionally names a card for discs tagged `(USA)`.
 `POSTHU_STATS=1` makes the window app print its average frame rate on exit.
+
+`bench` needs a release build to mean anything. To see whether a change made
+emulation faster or slower, run it with the same games before and after,
+with nothing else busy. Expect a few percent of noise between runs.
 
 ## Tests
 
