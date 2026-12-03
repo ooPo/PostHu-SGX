@@ -1,6 +1,6 @@
-<img src="assets/posthu-sgx.png" width="128" align="right" alt="PostHu-SGX icon: a game card">
-
 # PostHu-SGX
+
+<img src="assets/posthu-sgx.png" width="128" align="right" alt="PostHu-SGX icon: a game card">
 
 *A Post-Human SuperGrafx Emulator*
 
