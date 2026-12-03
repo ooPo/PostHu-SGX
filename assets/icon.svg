@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- PostHu-SGX app icon: a credit-card-sized game card, contacts along
-       one short edge, on the macOS icon grid (an 824-unit body centred on
-       a 1024 canvas). Original artwork, under the project's BSD 3-Clause
-       licence. Regenerate the .icns with scripts/make-icons.sh. -->
+  <!-- PostHu-SGX app icon: an upright credit-card-sized game card, with
+       contacts across the top, a black panel, a label and a finger grip,
+       on the macOS icon grid (an 824-unit body centred on a 1024 canvas).
+       Original artwork, under the project's BSD 3-Clause licence.
+       Regenerate the .icns with scripts/make-icons.sh. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#3a2a7a"/>
@@ -13,16 +14,20 @@
       <stop offset="0.5" stop-color="#ff3d7f"/>
       <stop offset="1" stop-color="#7a4dff"/>
     </linearGradient>
-    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f4f2f8"/>
-      <stop offset="1" stop-color="#cfcbdb"/>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6f5fa"/>
+      <stop offset="1" stop-color="#cdc9d8"/>
     </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#c8901f"/>
-      <stop offset="1" stop-color="#ffe08a"/>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3a3a40"/>
+      <stop offset="1" stop-color="#161618"/>
     </linearGradient>
-    <clipPath id="labelclip"><rect x="212" y="334" width="540" height="356" rx="16"/></clipPath>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe08a"/>
+      <stop offset="1" stop-color="#c8901f"/>
+    </linearGradient>
+    <clipPath id="labelclip"><rect x="342" y="437" width="340" height="294"/></clipPath>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
       <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.45"/>
     </filter>
   </defs>
@@ -40,21 +45,27 @@
     <rect x="100" y="820" width="824" height="6"/>
   </g>
 
-  <g transform="rotate(-12 512 512)" filter="url(#shadow)">
-    <rect x="182" y="304" width="660" height="416" rx="30" fill="url(#card)"/>
-    <!-- A ridge across the card before the contacts. -->
-    <rect x="760" y="322" width="8" height="380" rx="4" fill="#b9b4c8"/>
+  <g transform="rotate(-14 512 512)" filter="url(#shadow)">
+    <rect x="316" y="201" width="392" height="622" rx="22" fill="url(#card)"/>
+    <!-- Contacts across the top edge. -->
+    <g fill="url(#gold)"><rect x="346.0" y="213" width="5.1" height="34" rx="1.5"/><rect x="355.2" y="213" width="5.1" height="34" rx="1.5"/><rect x="364.4" y="213" width="5.1" height="34" rx="1.5"/><rect x="373.7" y="213" width="5.1" height="34" rx="1.5"/><rect x="382.9" y="213" width="5.1" height="34" rx="1.5"/><rect x="392.1" y="213" width="5.1" height="34" rx="1.5"/><rect x="401.3" y="213" width="5.1" height="34" rx="1.5"/><rect x="410.6" y="213" width="5.1" height="34" rx="1.5"/><rect x="419.8" y="213" width="5.1" height="34" rx="1.5"/><rect x="429.0" y="213" width="5.1" height="34" rx="1.5"/><rect x="438.2" y="213" width="5.1" height="34" rx="1.5"/><rect x="447.4" y="213" width="5.1" height="34" rx="1.5"/><rect x="456.7" y="213" width="5.1" height="34" rx="1.5"/><rect x="465.9" y="213" width="5.1" height="34" rx="1.5"/><rect x="475.1" y="213" width="5.1" height="34" rx="1.5"/><rect x="484.3" y="213" width="5.1" height="34" rx="1.5"/><rect x="493.6" y="213" width="5.1" height="34" rx="1.5"/><rect x="502.8" y="213" width="5.1" height="34" rx="1.5"/><rect x="512.0" y="213" width="5.1" height="34" rx="1.5"/><rect x="521.2" y="213" width="5.1" height="34" rx="1.5"/><rect x="530.4" y="213" width="5.1" height="34" rx="1.5"/><rect x="539.7" y="213" width="5.1" height="34" rx="1.5"/><rect x="548.9" y="213" width="5.1" height="34" rx="1.5"/><rect x="558.1" y="213" width="5.1" height="34" rx="1.5"/><rect x="567.3" y="213" width="5.1" height="34" rx="1.5"/><rect x="576.6" y="213" width="5.1" height="34" rx="1.5"/><rect x="585.8" y="213" width="5.1" height="34" rx="1.5"/><rect x="595.0" y="213" width="5.1" height="34" rx="1.5"/><rect x="604.2" y="213" width="5.1" height="34" rx="1.5"/><rect x="613.4" y="213" width="5.1" height="34" rx="1.5"/><rect x="622.7" y="213" width="5.1" height="34" rx="1.5"/><rect x="631.9" y="213" width="5.1" height="34" rx="1.5"/><rect x="641.1" y="213" width="5.1" height="34" rx="1.5"/><rect x="650.3" y="213" width="5.1" height="34" rx="1.5"/><rect x="659.6" y="213" width="5.1" height="34" rx="1.5"/><rect x="668.8" y="213" width="5.1" height="34" rx="1.5"/></g>
     <!-- The label: an abstract sunset over the sea. -->
     <g clip-path="url(#labelclip)">
-      <rect x="212" y="334" width="540" height="356" fill="url(#label)"/>
-      <circle cx="482" cy="554" r="96" fill="#ffd166"/>
-      <rect x="212" y="554" width="540" height="136" fill="#2a1e5c" opacity="0.88"/>
-      <rect x="212" y="572" width="540" height="11" fill="#ff3d7f" opacity="0.8"/>
-      <rect x="212" y="600" width="540" height="9" fill="#ff3d7f" opacity="0.55"/>
-      <rect x="212" y="626" width="540" height="7" fill="#ff3d7f" opacity="0.35"/>
-      <rect x="212" y="650" width="540" height="5" fill="#ff3d7f" opacity="0.2"/>
+      <rect x="342" y="437" width="340" height="294" fill="url(#label)"/>
+      <circle cx="512" cy="627" r="84" fill="#ffd166"/>
+      <rect x="342" y="627" width="340" height="104" fill="#2a1e5c" opacity="0.88"/>
+      <rect x="342" y="643" width="340" height="10" fill="#ff3d7f" opacity="0.8"/>
+      <rect x="342" y="669" width="340" height="8" fill="#ff3d7f" opacity="0.55"/>
+      <rect x="342" y="693" width="340" height="6" fill="#ff3d7f" opacity="0.35"/>
+      <rect x="342" y="715" width="340" height="5" fill="#ff3d7f" opacity="0.2"/>
     </g>
-    <!-- Contacts along the short edge. -->
-    <g fill="url(#gold)"><rect x="780" y="348" width="46" height="10" rx="3"/><rect x="780" y="365" width="46" height="10" rx="3"/><rect x="780" y="382" width="46" height="10" rx="3"/><rect x="780" y="399" width="46" height="10" rx="3"/><rect x="780" y="416" width="46" height="10" rx="3"/><rect x="780" y="433" width="46" height="10" rx="3"/><rect x="780" y="450" width="46" height="10" rx="3"/><rect x="780" y="467" width="46" height="10" rx="3"/><rect x="780" y="484" width="46" height="10" rx="3"/><rect x="780" y="501" width="46" height="10" rx="3"/><rect x="780" y="518" width="46" height="10" rx="3"/><rect x="780" y="535" width="46" height="10" rx="3"/><rect x="780" y="552" width="46" height="10" rx="3"/><rect x="780" y="569" width="46" height="10" rx="3"/><rect x="780" y="586" width="46" height="10" rx="3"/><rect x="780" y="603" width="46" height="10" rx="3"/><rect x="780" y="620" width="46" height="10" rx="3"/><rect x="780" y="637" width="46" height="10" rx="3"/><rect x="780" y="654" width="46" height="10" rx="3"/><rect x="780" y="671" width="46" height="10" rx="3"/></g>
+    <!-- The black panel over the chip, its lower corners rounded. -->
+    <path d="M342 255 H682 V427 Q682 451 658 451 H366 Q342 451 342 427 Z" fill="url(#panel)"/>
+    <!-- The finger grip at the bottom. -->
+    <g fill="none" stroke="#aaa5b8" stroke-width="5" stroke-linejoin="round">
+      <path d="M442 799 L472 761 H552 L582 799 Z"/>
+      <path d="M468 787 H556" opacity="0.7"/>
+      <path d="M478 774 H546" opacity="0.7"/>
+    </g>
   </g>
 </svg>
