@@ -91,6 +91,9 @@ fn sign_extend(value: u16, signed: bool) -> u32 {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ArcadeCard {
+    /// Allocated on the first write; until then every byte reads 0. Most
+    /// CD games never touch the card, and their save states (taken every
+    /// frame by run-ahead and rewind) then leave out 2 MiB of zeros.
     ram: Vec<u8>,
     ports: [Port; 4],
     shift: u32,
@@ -120,7 +123,7 @@ fn shift_by(value: u32, amount: u8, rotate: bool) -> u32 {
 impl ArcadeCard {
     pub fn new() -> Self {
         Self {
-            ram: vec![0; RAM_SIZE],
+            ram: Vec::new(),
             ports: [Port::default(); 4],
             shift: 0,
             shift_amount: 0,
@@ -131,15 +134,22 @@ impl ArcadeCard {
     /// Reads a port's data register.
     pub fn read_port(&mut self, port: usize) -> u8 {
         let p = &mut self.ports[port & 3];
-        let value = self.ram[p.address() as usize];
+        let value = self.ram.get(p.address() as usize).copied().unwrap_or(0);
         p.after_access();
         value
     }
 
     pub fn write_port(&mut self, port: usize, value: u8) {
-        let p = &mut self.ports[port & 3];
-        self.ram[p.address() as usize] = value;
-        p.after_access();
+        let address = self.ports[port & 3].address() as usize;
+        self.ram_mut()[address] = value;
+        self.ports[port & 3].after_access();
+    }
+
+    fn ram_mut(&mut self) -> &mut [u8] {
+        if self.ram.is_empty() {
+            self.ram = vec![0; RAM_SIZE];
+        }
+        &mut self.ram
     }
 
     /// Reads $1A00-$1AFF (`offset` is the low byte).
@@ -261,15 +271,15 @@ mod tests {
     #[test]
     fn offset_addressing_and_increment_of_offset() {
         let mut card = ArcadeCard::new();
-        card.ram[0x1000 + 0x20] = 0xAB;
-        card.ram[0x1000 + 0x22] = 0xCD;
+        card.ram_mut()[0x1000 + 0x20] = 0xAB;
+        card.ram_mut()[0x1000 + 0x22] = 0xCD;
         set_port(&mut card, 2, 0x1000, 0x20, 2, 0x03);
         assert_eq!(card.read(0x20), 0xAB);
         assert_eq!(card.read(0x20), 0xCD, "offset advanced by the increment");
         assert_eq!(card.read(0x25), 0x24, "offset register");
         assert_eq!(card.read(0x22), 0x00, "base unchanged");
         // Signed offset: base 0x1000 + (-0x10).
-        card.ram[0x0FF0] = 0x77;
+        card.ram_mut()[0x0FF0] = 0x77;
         set_port(&mut card, 2, 0x1000, 0xFFF0, 0, 0x0A);
         assert_eq!(card.read(0x20), 0x77);
     }
@@ -306,10 +316,28 @@ mod tests {
     }
 
     #[test]
+    fn ram_is_allocated_by_the_first_write() {
+        let mut card = ArcadeCard::new();
+        let empty = bincode::serialize(&card).unwrap().len();
+        assert!(
+            empty < 1024,
+            "an unused card's state is small: {empty} bytes"
+        );
+        set_port(&mut card, 0, 0x1234, 0, 1, 0x01);
+        assert_eq!(card.read(0x00), 0, "unused RAM reads 0");
+        assert!(card.ram.is_empty(), "reading doesn't allocate");
+        set_port(&mut card, 0, 0x1234, 0, 1, 0x01);
+        card.write(0x00, 0x5A);
+        set_port(&mut card, 0, 0x1234, 0, 1, 0x01);
+        assert_eq!(card.read(0x00), 0x5A);
+        assert_eq!(card.ram.len(), RAM_SIZE);
+    }
+
+    #[test]
     fn signed_increment_moves_the_base_down() {
         let mut card = ArcadeCard::new();
-        card.ram[0x1000] = 1;
-        card.ram[0x0FFF] = 2;
+        card.ram_mut()[0x1000] = 1;
+        card.ram_mut()[0x0FFF] = 2;
         set_port(&mut card, 0, 0x1000, 0, 0xFFFF, 0x15);
         assert_eq!([card.read(0x00), card.read(0x00)], [1, 2]);
         assert_eq!(card.read(0x04), 0x00, "no carry into the top byte");
