@@ -44,3 +44,10 @@ compile_commands.json
 .vscode/
 .idea/
 *.swp
+
+# --- Fuzzing (fuzz/README.md): generated inputs, findings and builds ---
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
+/fuzz/target/
+/fuzz/Cargo.lock

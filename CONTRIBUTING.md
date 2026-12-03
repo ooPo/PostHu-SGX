@@ -54,6 +54,10 @@ cargo clippy --all-targets
 cargo test --release
 ```
 
+If you change how files are read (save states, cue sheets, `.chd`
+images, card images), fuzzing them for a while is worthwhile: see
+`fuzz/README.md`.
+
 If you add or update a dependency, also run `cargo deny check` (install it
 with `cargo install --locked cargo-deny`). It checks the new dependency's
 licence against the list in `deny.toml`, along with security advisories.
