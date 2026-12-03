@@ -101,11 +101,18 @@ emulates; the project is not affiliated with or endorsed by them.
 
 ## Downloads
 
-Ready-built Linux and Windows versions are on the
+Ready-built Linux, Windows and macOS versions are on the
 [releases page](https://github.com/ooPo/PostHu-SGX/releases), with the
 command-line tool and the licence notices of every library they contain.
-See [CHANGELOG.md](CHANGELOG.md) for what changed in each release. On
-macOS, or for the latest changes, build from source.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and
+build from source for the latest changes.
+
+The macOS app runs on Apple Silicon and Intel Macs with macOS 11 or
+later. It isn't notarised by Apple, so the first time you open it macOS
+refuses: choose *Done*, then open *System Settings > Privacy & Security*,
+find the message about PostHu-SGX near the bottom and choose *Open
+Anyway*. (On macOS 14 and earlier, Control-click the app and choose
+*Open* instead.)
 
 ## Building
 
@@ -129,6 +136,11 @@ SDL3 library:
 cargo build --release
 cargo test
 ```
+
+On macOS, `scripts/macos-app.sh <dir>` builds the downloadable
+`PostHu-SGX.app` (for Apple Silicon and Intel, SDL3 included), which
+needs CMake and both Rust targets:
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 The app is `target/release/posthu-sgx`. CI builds and tests it on Linux,
 Windows and macOS; day-to-day play testing has been on macOS.

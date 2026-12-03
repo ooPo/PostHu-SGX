@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **macOS download:** an app for Apple Silicon and Intel Macs (macOS 11
+  or later), with nothing else to install. It isn't notarised by Apple:
+  the first time, macOS refuses to open it; choose *Done*, then *Open
+  Anyway* in *System Settings > Privacy & Security* (on macOS 14 and
+  earlier, Control-click the app and choose *Open*). Settings, saves and
+  screenshots go in `~/Library/Application Support/PostHu-SGX`.
 - **Rewind in CD games** now goes back several minutes, as in card games.
   It used to reach only a couple of seconds back.
 - **Faster:** emulation is 25-47% faster, and save states, run-ahead and

@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the Linux and Windows downloads and
+# Pushing a tag such as v0.1.0 builds the Linux, Windows and macOS downloads and
 # creates a draft GitHub release with them, its notes taken from
 # CHANGELOG.md; publish the draft by hand after checking it.
 #
@@ -42,9 +42,16 @@ jobs:
             # the toolchain file makes CMake build SDL3 the same way.
             rustflags: -C target-feature=+crt-static
             cmake_toolchain: .github/msvc-static-crt.cmake
+          # One app for Apple Silicon and Intel, built by
+          # scripts/macos-app.sh.
+          - os: macos-latest
+            target: macos-universal
+            exe: ""
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - if: runner.os == 'Linux'
         # SDL3 loads these at run time if present; building against them
         # gives the release X11, Wayland, ALSA, PulseAudio and PipeWire.
@@ -61,6 +68,10 @@ jobs:
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p mac && scripts/macos-app.sh mac
+            exit
+          fi
           if [ -n "${{ matrix.cmake_toolchain }}" ]; then
             # A Windows path (D:/...), which CMake understands.
             export CMAKE_TOOLCHAIN_FILE="$(pwd -W)/${{ matrix.cmake_toolchain }}"
@@ -72,12 +83,20 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="trial-${GITHUB_SHA::7}"; fi
           dir="PostHu-SGX-$version-${{ matrix.target }}"
           mkdir "$dir"
-          cp target/release/posthu-sgx${{ matrix.exe }} target/release/posthu-tool${{ matrix.exe }} "$dir/"
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp -R mac/PostHu-SGX.app mac/posthu-tool "$dir/"
+          else
+            cp target/release/posthu-sgx${{ matrix.exe }} target/release/posthu-tool${{ matrix.exe }} "$dir/"
+          fi
           cp README.md CHANGELOG.md THIRD_PARTY.md "$dir/"
           cp LICENSE "$dir/LICENSE.txt"
           if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
           "$py" scripts/licences.py "$dir/THIRD_PARTY_LICENSES.txt" posthu-sgx/bundled-sdl
-          if [ "$RUNNER_OS" = Windows ]; then
+          if [ "$RUNNER_OS" = macOS ]; then
+            # ditto keeps the app bundle's attributes and signature intact.
+            ditto -c -k --keepParent "$dir" "$dir.zip"
+            echo "ARCHIVE=$dir.zip" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "$dir.zip" "$dir" > /dev/null
             echo "ARCHIVE=$dir.zip" >> "$GITHUB_ENV"
           else
@@ -87,6 +106,20 @@ jobs:
       - name: Check the app starts
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            app=mac/PostHu-SGX.app/Contents/MacOS/posthu-sgx
+            lipo "$app" -verify_arch arm64 x86_64
+            "$app" --version
+            # The Intel half, where Rosetta is installed.
+            arch -x86_64 "$app" --version || echo "::warning::could not run the x86_64 build (no Rosetta?)"
+            codesign --verify --deep --strict mac/PostHu-SGX.app
+            # Only Apple's own libraries: nothing for users to install.
+            if otool -L "$app" | tail -n +2 | grep -v -e /System/Library/ -e /usr/lib/; then
+              echo "::error::posthu-sgx needs libraries macOS doesn't have"
+              exit 1
+            fi
+            exit
+          fi
           target/release/posthu-sgx${{ matrix.exe }} --version
           if [ "$RUNNER_OS" = Windows ] && grep -aqi "vcruntime140" target/release/posthu-sgx.exe; then
             echo "::error::posthu-sgx.exe still needs the Visual C++ runtime DLL"
