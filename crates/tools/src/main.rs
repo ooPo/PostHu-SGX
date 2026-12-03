@@ -550,9 +550,15 @@ fn vdc_dump(path: &Path, frames: u64, inputs: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// 16-bit stereo PCM WAV file.
-fn encode_wav(samples: &[f32], rate: u32) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
+/// 16-bit stereo PCM WAV file. Its sizes are 32-bit, which limits it to
+/// a little over 6 hours of sound.
+fn encode_wav(samples: &[f32], rate: u32) -> Result<Vec<u8>, String> {
+    let data_len = samples
+        .len()
+        .checked_mul(2)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n <= u32::MAX - 36)
+        .ok_or("too long for a WAV file (about 6 hours at most)")?;
     let mut out = Vec::with_capacity(44 + data_len as usize);
     out.extend(b"RIFF");
     out.extend((36 + data_len).to_le_bytes());
@@ -569,7 +575,7 @@ fn encode_wav(samples: &[f32], rate: u32) -> Vec<u8> {
     for s in samples {
         out.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
     }
-    out
+    Ok(out)
 }
 
 fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), String> {
@@ -582,7 +588,7 @@ fn wav(path: &Path, frames: u64, out: &Path, inputs: &[String]) -> Result<(), St
         system.drain_audio(&mut samples);
     }
     let rate = posthu_core::psg::SAMPLE_RATE;
-    std::fs::write(out, encode_wav(&samples, rate))
+    std::fs::write(out, encode_wav(&samples, rate)?)
         .map_err(|e| format!("{}: {e}", out.display()))?;
 
     // Per-second RMS (dBFS) and overall peak, to see whether sound is present.
